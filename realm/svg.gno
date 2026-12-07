@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"strings"
 
+	"gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/bossdna/v1"
+	"gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/raidmath/v1"
 	"gno.land/p/nt/ufmt/v0"
 )
 
@@ -12,19 +14,12 @@ func svgEscape(s string) string {
 	s = strings.ReplaceAll(s, "<", "&lt;")
 	s = strings.ReplaceAll(s, ">", "&gt;")
 	s = strings.ReplaceAll(s, `"`, "&quot;")
+	s = strings.ReplaceAll(s, "'", "&#39;")
 	return s
 }
 
 func formatGNOT(ugnot int64) string {
-	whole := ugnot / 1000000
-	frac := (ugnot % 1000000) / 10000
-	if frac < 0 {
-		frac = -frac
-	}
-	if frac < 10 {
-		return ufmt.Sprintf("%d.0%d GNOT", whole, frac)
-	}
-	return ufmt.Sprintf("%d.%d GNOT", whole, frac)
+	return raidmath.FormatGNOT(ugnot)
 }
 
 type actPalette struct {
@@ -184,10 +179,10 @@ func renderBossArtwork(wave int, archetype string, enraged bool, carapace string
 	return sb.String()
 }
 
-func renderArenaSVGMarkdown() string {
+func renderArenaSVGMarkdown(view BossState) string {
 	hpPct := int64(0)
-	if boss.MaxHP > 0 {
-		hpPct = (boss.CurrentHP * 100) / boss.MaxHP
+	if view.MaxHP > 0 {
+		hpPct = (view.CurrentHP * 100) / view.MaxHP
 	}
 	if hpPct < 0 {
 		hpPct = 0
@@ -199,19 +194,19 @@ func renderArenaSVGMarkdown() string {
 
 	hpStart := "#1b4332"
 	hpEnd := "#10b981"
-	waveBadgeText := ufmt.Sprintf("WAVE %d / %d BOSS", boss.Wave, MaxWaves)
+	waveBadgeText := ufmt.Sprintf("WAVE %d / %d BOSS", view.Wave, MaxWaves)
 	waveBadgeColor := "#52b788"
-	if boss.IsCustom {
+	if view.IsCustom {
 		waveBadgeText = "CUSTOM SIEGE BOSS"
 		waveBadgeColor = "#fde68a"
 	}
-	if boss.Enraged {
+	if view.Enraged {
 		hpStart = "#b91c1c"
 		hpEnd = "#fa896b"
-		if boss.IsCustom {
+		if view.IsCustom {
 			waveBadgeText = "CUSTOM SIEGE • ENRAGED +20%"
 		} else {
-			waveBadgeText = ufmt.Sprintf("WAVE %d / %d • ENRAGED +20%%", boss.Wave, MaxWaves)
+			waveBadgeText = ufmt.Sprintf("WAVE %d / %d • ENRAGED +20%%", view.Wave, MaxWaves)
 		}
 		waveBadgeColor = "#fa896b"
 	}
@@ -219,8 +214,8 @@ func renderArenaSVGMarkdown() string {
 	sunderText := "SUNDER: INACTIVE"
 	sunderFill := "#07100e"
 	sunderTextColor := "#94a3b8"
-	if boss.SunderCharges > 0 {
-		sunderText = ufmt.Sprintf("ARMOR SUNDERED +35%% (%dx)", boss.SunderCharges)
+	if view.SunderCharges > 0 {
+		sunderText = ufmt.Sprintf("ARMOR SUNDERED +35%% (%dx)", view.SunderCharges)
 		sunderFill = "#10241e"
 		sunderTextColor = "#d8f3dc"
 	}
@@ -228,31 +223,35 @@ func renderArenaSVGMarkdown() string {
 	resText := "RESONANCE: INACTIVE"
 	resFill := "#07100e"
 	resTextColor := "#94a3b8"
-	if boss.ResonanceCharges > 0 {
-		resText = ufmt.Sprintf("ARCANE RESONANCE +25%% (%dx)", boss.ResonanceCharges)
+	if view.ResonanceCharges > 0 {
+		resText = ufmt.Sprintf("ARCANE RESONANCE +25%% (%dx)", view.ResonanceCharges)
 		resFill = "#10241e"
 		resTextColor = "#34d399"
 	}
 
 	dnaLabel := "DNA: GENESIS STRAIN (RECORDING ATTACKS)"
 	var dnaBars string
-	if boss.Genome.Active {
+	if view.Genome.Active {
 		dnaLabel = ufmt.Sprintf("DNA: %s (-35%% %s / +35%% %s) | %s",
-			strings.ToUpper(boss.Genome.CarapaceLabel),
-			strings.ToUpper(boss.Genome.ResistClass),
-			strings.ToUpper(boss.Genome.WeakClass),
-			strings.ToUpper(boss.Genome.TraitLabel),
+			strings.ToUpper(view.Genome.CarapaceLabel),
+			strings.ToUpper(view.Genome.ResistClass),
+			strings.ToUpper(view.Genome.WeakClass),
+			strings.ToUpper(view.Genome.TraitLabel),
 		)
-		vW := (440 * boss.Genome.SrcVanguardPct) / 100
-		aW := (440 * boss.Genome.SrcArcanistPct) / 100
-		rW := 440 - vW - aW
-		if rW < 0 {
-			rW = 0
+		if view.Genome.SrcVanguardPct+view.Genome.SrcArcanistPct+view.Genome.SrcRoguePct > 0 {
+			vW := (440 * view.Genome.SrcVanguardPct) / 100
+			aW := (440 * view.Genome.SrcArcanistPct) / 100
+			rW := 440 - vW - aW
+			if rW < 0 {
+				rW = 0
+			}
+			dnaBars = `<rect x="325" y="186" width="440" height="6" rx="3" fill="#07100e"/>` +
+				ufmt.Sprintf(`<rect x="325" y="186" width="%d" height="6" rx="2" fill="#10b981"/>`, vW) +
+				ufmt.Sprintf(`<rect x="%d" y="186" width="%d" height="6" rx="2" fill="#34d399"/>`, 325+vW, aW) +
+				ufmt.Sprintf(`<rect x="%d" y="186" width="%d" height="6" rx="2" fill="#f59e0b"/>`, 325+vW+aW, rW)
+		} else {
+			dnaBars = `<rect x="325" y="186" width="440" height="6" rx="3" fill="#10241e"/>`
 		}
-		dnaBars = `<rect x="325" y="186" width="440" height="6" rx="3" fill="#07100e"/>` +
-			ufmt.Sprintf(`<rect x="325" y="186" width="%d" height="6" rx="2" fill="#10b981"/>`, vW) +
-			ufmt.Sprintf(`<rect x="%d" y="186" width="%d" height="6" rx="2" fill="#34d399"/>`, 325+vW, aW) +
-			ufmt.Sprintf(`<rect x="%d" y="186" width="%d" height="6" rx="2" fill="#f59e0b"/>`, 325+vW+aW, rW)
 	} else {
 		dnaBars = `<rect x="325" y="186" width="440" height="6" rx="3" fill="#10241e"/>`
 	}
@@ -267,7 +266,7 @@ func renderArenaSVGMarkdown() string {
 		y := 240 + i*31
 		if i < len(top) {
 			r := top[i]
-			w := (170 * r.TotalDamage) / maxTopDmg
+			w := (160 * r.TotalDamage) / maxTopDmg
 			if w < 8 && r.TotalDamage > 0 {
 				w = 8
 			}
@@ -296,9 +295,9 @@ func renderArenaSVGMarkdown() string {
 	}
 
 	nameFontSize := 26
-	if len(boss.Name) > 26 {
+	if len(view.Name) > 26 {
 		nameFontSize = 18
-	} else if len(boss.Name) > 20 {
+	} else if len(view.Name) > 20 {
 		nameFontSize = 20
 	}
 
@@ -311,15 +310,15 @@ func renderArenaSVGMarkdown() string {
 		`<rect width="820" height="360" rx="16" fill="url(#bg)"/>` +
 		`<rect x="20" y="20" width="270" height="320" rx="14" fill="url(#card)"/>` +
 		ufmt.Sprintf(`<text x="155" y="48" text-anchor="middle" fill="%s" font-family="monospace" font-size="12" font-weight="bold">%s</text>`, waveBadgeColor, svgEscape(waveBadgeText)) +
-		renderBossArtwork(boss.Wave, boss.Archetype, boss.Enraged, boss.Genome.Carapace, boss.Genome.ShieldStacks) +
-		ufmt.Sprintf(`<text x="155" y="320" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="12">%s</text>`, svgEscape(boss.Subtitle)) +
+		renderBossArtwork(view.Wave, view.Archetype, view.Enraged, view.Genome.Carapace, view.Genome.ShieldStacks) +
+		ufmt.Sprintf(`<text x="155" y="320" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="12">%s</text>`, svgEscape(view.Subtitle)) +
 		`<text x="325" y="46" fill="#52b788" font-family="monospace" font-size="12" font-weight="bold">IRONHEARTH RAID • FOREST EMERALD ARENA</text>` +
-		ufmt.Sprintf(`<text x="325" y="80" fill="#ffffff" font-family="sans-serif" font-size="%d" font-weight="bold">%s</text>`, nameFontSize, svgEscape(boss.Name)) +
+		ufmt.Sprintf(`<text x="325" y="80" fill="#ffffff" font-family="sans-serif" font-size="%d" font-weight="bold">%s</text>`, nameFontSize, svgEscape(view.Name)) +
 		`<rect x="615" y="58" width="165" height="28" rx="8" fill="#1f1a0a"/>` +
-		ufmt.Sprintf(`<text x="768" y="77" text-anchor="end" fill="#fde68a" font-family="monospace" font-size="13" font-weight="bold">POT: %s</text>`, svgEscape(formatGNOT(boss.BountyPoolUgnot))) +
+		ufmt.Sprintf(`<text x="768" y="77" text-anchor="end" fill="#fde68a" font-family="monospace" font-size="13" font-weight="bold">POT: %s</text>`, svgEscape(formatGNOT(view.BountyPoolUgnot))) +
 		`<rect x="325" y="98" width="440" height="22" rx="8" fill="#07100e"/>` +
 		ufmt.Sprintf(`<rect x="325" y="98" width="%d" height="22" rx="8" fill="url(#hp)"/>`, barWidth) +
-		ufmt.Sprintf(`<text x="545" y="113" text-anchor="middle" fill="#ffffff" font-family="monospace" font-size="12" font-weight="bold">%d / %d HP (%d%%)</text>`, boss.CurrentHP, boss.MaxHP, hpPct) +
+		ufmt.Sprintf(`<text x="545" y="113" text-anchor="middle" fill="#ffffff" font-family="monospace" font-size="12" font-weight="bold">%d / %d HP (%d%%)</text>`, view.CurrentHP, view.MaxHP, hpPct) +
 		ufmt.Sprintf(`<rect x="325" y="130" width="214" height="26" rx="8" fill="%s"/>`, sunderFill) +
 		ufmt.Sprintf(`<text x="432" y="147" text-anchor="middle" fill="%s" font-family="monospace" font-size="11">%s</text>`, sunderTextColor, svgEscape(sunderText)) +
 		ufmt.Sprintf(`<rect x="551" y="130" width="214" height="26" rx="8" fill="%s"/>`, resFill) +
@@ -328,7 +327,9 @@ func renderArenaSVGMarkdown() string {
 		dnaBars +
 		`<text x="325" y="216" fill="#52b788" font-family="monospace" font-size="12" font-weight="bold">TOP RAIDERS</text>` +
 		leaderSVG.String() +
-		ufmt.Sprintf(`<text x="325" y="334" fill="#94a3b8" font-family="monospace" font-size="11">Enlisted: %d | Slain: %d | Paid: %s</text>`, raiders.Size(), totalBossesSlain, svgEscape(formatGNOT(totalBountyPaidUgnot))) +
+		ufmt.Sprintf(`<text x="325" y="334" fill="#94a3b8" font-family="monospace" font-size="10">Enlisted: %d | Slain: %d | Paid: %s | DNA #%d:%s</text>`,
+			raiders.Size(), totalBossesSlain, svgEscape(formatGNOT(totalBountyPaidUgnot)),
+			view.Genome.Generation, svgEscape(bossdna.ShortHash(view.Genome.LineageHash))) +
 		`</svg>`
 
 	b64 := base64.StdEncoding.EncodeToString([]byte(svg))
@@ -368,4 +369,25 @@ func renderRaiderCardSVGMarkdown(rp *RaiderProfile) string {
 
 	b64 := base64.StdEncoding.EncodeToString([]byte(svg))
 	return "![Raider Dossier Card](data:image/svg+xml;base64," + b64 + ")"
+}
+
+func renderCursedPhaseSVGMarkdown(activeRooms int) string {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="118" viewBox="0 0 760 118">` +
+		`<rect width="760" height="118" rx="14" fill="#090e17"/>` +
+		`<text x="20" y="28" fill="#52b788" font-family="monospace" font-size="11" font-weight="bold">CURSED RAID: DARK PACT • SHA-256 COMMIT-REVEAL PROTOCOL</text>` +
+		ufmt.Sprintf(`<text x="740" y="28" text-anchor="end" fill="#fde68a" font-family="monospace" font-size="11" font-weight="bold">ROOMS: %d</text>`, activeRooms) +
+		`<rect x="20" y="42" width="222" height="58" rx="10" fill="#10241e" stroke="#10b981" stroke-width="1.2"/>` +
+		`<text x="34" y="64" fill="#34d399" font-family="monospace" font-size="11" font-weight="bold">1. SHA-256 COMMIT</text>` +
+		`<text x="34" y="84" fill="#d8f3dc" font-family="sans-serif" font-size="11">Seal action + salt off-chain</text>` +
+		`<path d="M248 71 H264" stroke="#52b788" stroke-width="2"/>` +
+		`<rect x="268" y="42" width="224" height="58" rx="10" fill="#10241e" stroke="#f59e0b" stroke-width="1.2"/>` +
+		`<text x="282" y="64" fill="#fde68a" font-family="monospace" font-size="11" font-weight="bold">2. REVEAL &amp; WARD SLASH</text>` +
+		`<text x="282" y="84" fill="#d8f3dc" font-family="sans-serif" font-size="11">Strike, Ward (-50% Betrayer), Betray</text>` +
+		`<path d="M498 71 H514" stroke="#52b788" stroke-width="2"/>` +
+		`<rect x="518" y="42" width="222" height="58" rx="10" fill="#10241e" stroke="#fa896b" stroke-width="1.2"/>` +
+		`<text x="532" y="64" fill="#fa896b" font-family="monospace" font-size="11" font-weight="bold">3. VOTE EXILE / PAYOUT</text>` +
+		`<text x="532" y="84" fill="#d8f3dc" font-family="sans-serif" font-size="11">Majority exile or zero-dust settle</text>` +
+		`</svg>`
+	b64 := base64.StdEncoding.EncodeToString([]byte(svg))
+	return "![Cursed Raid Dark Pact Protocol](data:image/svg+xml;base64," + b64 + ")"
 }

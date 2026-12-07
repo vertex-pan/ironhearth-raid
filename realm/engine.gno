@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/bossdna/v1"
+	"gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/leaderboard/v1"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/ufmt/v0"
 )
@@ -20,6 +22,7 @@ var (
 	hasSavedNpcBoss      bool
 	raiders              *avl.Tree
 	waveContrib          *avl.Tree
+	topBoard             *leaderboard.Board
 	combatLog            []CombatLogEntry
 	chronicles           []ChronicleEntry
 	totalRaidDamage      int64
@@ -31,9 +34,23 @@ var (
 func init() {
 	raiders = avl.NewTree()
 	waveContrib = avl.NewTree()
+	topBoard = leaderboard.New(64)
+	bossPlugins = avl.NewTree()
+	cursedRooms = avl.NewTree()
 	waveTelemetry = WaveTelemetry{}
 	hasSavedNpcBoss = false
 	boss = buildBossForWave(1, 0, 0)
+}
+
+func syncLeaderboardEntry(rp *RaiderProfile) {
+	if rp == nil || topBoard == nil {
+		return
+	}
+	topBoard.Upsert(leaderboard.Entry{
+		Key:       rp.Address.String(),
+		Score:     rp.TotalDamage,
+		Secondary: int64(rp.BossKills),
+	})
 }
 
 func sanitizeCallsign(raw string) string {
@@ -77,6 +94,7 @@ func enlistRaider(caller address, classID string, callsign string) *RaiderProfil
 			existing.Level = computeLevel(existing.XP)
 		}
 		raiders.Set(key, existing)
+		syncLeaderboardEntry(existing)
 		chain.Emit("RaiderEnlisted",
 			"raider", key,
 			"class", spec.ID,
@@ -93,12 +111,50 @@ func enlistRaider(caller address, classID string, callsign string) *RaiderProfil
 		HighestTitle: "Tavern Initiate",
 	}
 	raiders.Set(key, profile)
+	syncLeaderboardEntry(profile)
 	chain.Emit("RaiderEnlisted",
 		"raider", key,
 		"class", spec.ID,
 		"callsign", profile.Callsign,
 	)
 	return profile
+}
+
+func activeWaveDamage(addrKey string) int64 {
+	if waveContrib == nil {
+		return 0
+	}
+	if d, ok := waveContrib.Get(addrKey).(int64); ok {
+		return d
+	}
+	return 0
+}
+
+func zeroWaveDamagesForTree(tree *avl.Tree) {
+	if tree == nil {
+		return
+	}
+	tree.Iterate("", "", func(addrKey string, _ any) bool {
+		if rp, found := raiders.Get(addrKey).(*RaiderProfile); found && rp != nil {
+			rp.WaveDamage = 0
+			raiders.Set(addrKey, rp)
+		}
+		return false
+	})
+}
+
+func syncWaveDamagesFromTree(tree *avl.Tree) {
+	if tree == nil {
+		return
+	}
+	tree.Iterate("", "", func(addrKey string, val any) bool {
+		d, _ := val.(int64)
+		if rp, found := raiders.Get(addrKey).(*RaiderProfile); found && rp != nil {
+			rp.WaveDamage = d
+			raiders.Set(addrKey, rp)
+		}
+		return false
+	})
 }
 
 func refreshAuras(height int64) {
@@ -161,42 +217,29 @@ func executeAttack(caller address, isSpecial bool) CombatLogEntry {
 		tags = append(tags, "Enrage +20%")
 	}
 
-	if boss.Genome.Active {
-		if spec.ID == boss.Genome.ResistClass {
-			dmg = (dmg * 65) / 100
-			tags = append(tags, boss.Genome.CarapaceLabel+" -35%")
-		} else if spec.ID == boss.Genome.WeakClass {
-			dmg = (dmg * 135) / 100
-			crit = true
-			tags = append(tags, "Counter +35%")
-		}
+	var modRes bossdna.ModifierResult
+	boss.Genome, modRes = bossdna.ApplyModifiers(boss.Genome, spec.ID, isSpecial, dmg)
+	dmg = modRes.Damage
+	if modRes.Crit {
+		crit = true
+	}
+	if len(modRes.Tags) > 0 {
+		tags = append(tags, modRes.Tags...)
+	}
 
-		if boss.Genome.Trait == TraitRunicDampener && boss.Genome.ShieldStacks > 0 {
-			if isSpecial {
-				dmg = (dmg * 75) / 100
-				tags = append(tags, "Dampened -25%")
-			} else {
-				dmg = (dmg * 130) / 100
-				boss.Genome.ShieldStacks--
-				crit = true
-				if boss.Genome.ShieldStacks == 0 {
-					tags = append(tags, "Armor Crack +30% [SHIELD BROKEN]")
-				} else {
-					tags = append(tags, "Armor Crack +30%")
-				}
+	if boss.PluginID != "" {
+		bonusPct, pName := evalActivePluginBonus(boss, spec.ID, isSpecial)
+		if bonusPct != 0 {
+			dmg = (dmg * (100 + bonusPct)) / 100
+			if dmg < 1 {
+				dmg = 1
 			}
-		} else if boss.Genome.Trait == TraitHardenedHide {
-			if !isSpecial {
-				dmg = (dmg * 80) / 100
-				tags = append(tags, "Hardened -20%")
-			} else {
-				dmg = (dmg * 125) / 100
+			if bonusPct > 0 {
 				crit = true
-				tags = append(tags, "Piercing +25%")
+				tags = append(tags, ufmt.Sprintf("Plugin %s +%d%%", pName, bonusPct))
+			} else {
+				tags = append(tags, ufmt.Sprintf("Plugin %s %d%%", pName, bonusPct))
 			}
-		}
-		if dmg < 1 {
-			dmg = 1
 		}
 	}
 
@@ -290,15 +333,16 @@ func executeAttack(caller address, isSpecial bool) CombatLogEntry {
 		"raider", key,
 		"class", profile.ClassID,
 		"action", actionName,
-		"damage", strconv.Itoa(int(effectiveDmg)),
+		"damage", strconv.FormatInt(effectiveDmg, 10),
 		"wave", strconv.Itoa(boss.Wave),
-		"hp_after", strconv.Itoa(int(boss.CurrentHP)),
+		"hp_after", strconv.FormatInt(boss.CurrentHP, 10),
 	)
 
 	if killingBlow {
 		settleDefeatedBoss(profile, height)
 	}
 	raiders.Set(key, profile)
+	syncLeaderboardEntry(profile)
 	return entry
 }
 
@@ -323,7 +367,7 @@ func settleDefeatedBoss(killer *RaiderProfile, height int64) {
 			return false
 		})
 
-		damagePool := (pool * 85) / 100
+		damagePool := mulDivSafe(pool, 85, 100)
 		allocated := int64(0)
 
 		if totalWaveDmg > 0 {
@@ -332,11 +376,10 @@ func settleDefeatedBoss(killer *RaiderProfile, height int64) {
 				if !ok || d <= 0 {
 					return false
 				}
-				share := (damagePool * d) / totalWaveDmg
+				share := mulDivSafe(damagePool, d, totalWaveDmg)
 				if share > 0 {
 					if rp, found := raiders.Get(addrKey).(*RaiderProfile); found && rp != nil {
-						rp.ClaimableUgnot += share
-						raiders.Set(addrKey, rp)
+						creditClaimable(rp.Address, rp.Callsign, share)
 						allocated += share
 					}
 				}
@@ -347,7 +390,7 @@ func settleDefeatedBoss(killer *RaiderProfile, height int64) {
 		// Remainder (15% killing-blow share + integer rounding dust) goes to the finisher.
 		remainder := pool - allocated
 		if remainder > 0 {
-			killer.ClaimableUgnot += remainder
+			creditClaimable(killer.Address, killer.Callsign, remainder)
 		}
 		totalBountyPaidUgnot += pool
 	}
@@ -355,24 +398,27 @@ func settleDefeatedBoss(killer *RaiderProfile, height int64) {
 	wasCustom := boss.IsCustom
 
 	killer.BossKills++
+	candidateTitle := ""
 	if wasCustom {
-		killer.HighestTitle = "Siege Breaker"
+		candidateTitle = "Siege Breaker"
 	} else if boss.Wave == MaxWaves {
-		killer.HighestTitle = "Wave 100 Grand Slayer"
+		candidateTitle = "Wave 100 Grand Slayer"
 	} else {
-		killer.HighestTitle = ufmt.Sprintf("Wave %d Slayer", boss.Wave)
+		candidateTitle = ufmt.Sprintf("Wave %d Slayer", boss.Wave)
 	}
+	killer.HighestTitle = upgradeTitle(killer.HighestTitle, candidateTitle)
 	if !wasCustom && boss.Wave%10 == 0 {
 		killer.ArchitectTokens++
 	}
 	killer.RelicsMask |= rBit
 	killer.Level = computeLevel(killer.XP)
 	raiders.Set(killer.Address.String(), killer)
+	syncLeaderboardEntry(killer)
 
 	waveContrib.Iterate("", "", func(addrKey string, _ any) bool {
 		if rp, found := raiders.Get(addrKey).(*RaiderProfile); found && rp != nil {
-			if rp.Address != killer.Address && (rp.HighestTitle == "" || rp.HighestTitle == "Tavern Initiate") {
-				rp.HighestTitle = ufmt.Sprintf("Wave %d Veteran", boss.Wave)
+			if rp.Address != killer.Address {
+				rp.HighestTitle = upgradeTitle(rp.HighestTitle, ufmt.Sprintf("Wave %d Veteran", boss.Wave))
 			}
 			rp.RelicsMask |= rBit
 			rp.Level = computeLevel(rp.XP)
@@ -414,7 +460,7 @@ func settleDefeatedBoss(killer *RaiderProfile, height int64) {
 		"wave", strconv.Itoa(boss.Wave),
 		"boss", boss.Name,
 		"slayer", killer.Address.String(),
-		"bounty_ugnot", strconv.Itoa(int(pool)),
+		"bounty_ugnot", strconv.FormatInt(pool, 10),
 		"raiders", strconv.Itoa(raidersCount),
 	)
 
@@ -424,7 +470,12 @@ func settleDefeatedBoss(killer *RaiderProfile, height int64) {
 			boss = savedNpcBoss
 			waveContrib = savedNpcContrib
 			waveTelemetry = savedNpcTelemetry
+			savedNpcBoss = BossState{}
+			savedNpcContrib = nil
+			savedNpcTelemetry = WaveTelemetry{}
 			hasSavedNpcBoss = false
+			syncWaveDamagesFromTree(waveContrib)
+			killer.WaveDamage = activeWaveDamage(killer.Address.String())
 		} else {
 			waveContrib = avl.NewTree()
 			waveTelemetry = WaveTelemetry{}
@@ -464,33 +515,19 @@ func settleSurvivingCustomBoss(height int64) int64 {
 	}
 
 	creatorKey := boss.Creator.String()
-	arch, ok := raiders.Get(creatorKey).(*RaiderProfile)
-	if !ok || arch == nil {
-		arch = &RaiderProfile{
-			Address:      boss.Creator,
-			Callsign:     boss.CreatorCallsign,
-			ClassID:      ClassVanguard,
-			Level:        1,
-			HighestTitle: "Master Architect",
-		}
-	}
-	arch.ClaimableUgnot += architectPayout
+	arch := creditClaimable(boss.Creator, boss.CreatorCallsign, architectPayout)
 	arch.ArchitectWins++
-	arch.HighestTitle = "Master Architect"
+	arch.HighestTitle = upgradeTitle(arch.HighestTitle, "Master Architect")
 	raiders.Set(creatorKey, arch)
+	syncLeaderboardEntry(arch)
 
 	if architectPayout > 0 {
 		totalBountyPaidUgnot += architectPayout
 	}
 
-	waveContrib.Iterate("", "", func(addrKey string, _ any) bool {
-		if rp, found := raiders.Get(addrKey).(*RaiderProfile); found && rp != nil {
-			rp.WaveDamage = 0
-			raiders.Set(addrKey, rp)
-		}
-		return false
-	})
+	zeroWaveDamagesForTree(waveContrib)
 
+	vPct, aPct, rPct := telemetryClassPcts(waveTelemetry)
 	chronicle := ChronicleEntry{
 		Wave:                   boss.Wave,
 		BossName:               boss.Name + " [SURVIVED]",
@@ -501,6 +538,9 @@ func settleSurvivingCustomBoss(height int64) int64 {
 		BountyDistributedUgnot: architectPayout,
 		RaidersCount:           waveContrib.Size(),
 		DefeatedHeight:         height,
+		VanguardPct:            vPct,
+		ArcanistPct:            aPct,
+		RoguePct:               rPct,
 		SpawnedMutation:        "Architect Defended Siege",
 		IsCustom:               true,
 	}
@@ -512,7 +552,7 @@ func settleSurvivingCustomBoss(height int64) int64 {
 	chain.Emit("CustomBossSurvived",
 		"architect", creatorKey,
 		"boss", boss.Name,
-		"payout_ugnot", strconv.Itoa(int(architectPayout)),
+		"payout_ugnot", strconv.FormatInt(architectPayout, 10),
 	)
 
 	if hasSavedNpcBoss {
@@ -520,7 +560,11 @@ func settleSurvivingCustomBoss(height int64) int64 {
 		boss.BountyPoolUgnot += extraSponsored
 		waveContrib = savedNpcContrib
 		waveTelemetry = savedNpcTelemetry
+		savedNpcBoss = BossState{}
+		savedNpcContrib = nil
+		savedNpcTelemetry = WaveTelemetry{}
 		hasSavedNpcBoss = false
+		syncWaveDamagesFromTree(waveContrib)
 	} else {
 		waveContrib = avl.NewTree()
 		waveTelemetry = WaveTelemetry{}
@@ -530,6 +574,10 @@ func settleSurvivingCustomBoss(height int64) int64 {
 }
 
 func forgeCustomBoss(caller address, stakeUgnot int64, name, archetype, carapace, trait string) BossState {
+	return forgeCustomBossWithPlugin(caller, stakeUgnot, name, archetype, carapace, trait, "", "")
+}
+
+func forgeCustomBossWithPlugin(caller address, stakeUgnot int64, name, archetype, carapace, trait, pluginID, pluginPkgPath string) BossState {
 	height := runtime.ChainHeight()
 	maybeSettleExpiredCustomBoss(height)
 	if boss.IsCustom {
@@ -537,38 +585,54 @@ func forgeCustomBoss(caller address, stakeUgnot int64, name, archetype, carapace
 	}
 
 	key := caller.String()
-	rp, ok := raiders.Get(key).(*RaiderProfile)
-	if !ok || rp == nil {
-		rp = enlistRaider(caller, ClassVanguard, "Architect")
-	}
+	rp, hasProfile := raiders.Get(key).(*RaiderProfile)
+	hasToken := hasProfile && rp != nil && rp.ArchitectTokens > 0
 
-	if rp.ArchitectTokens > 0 {
+	if hasToken {
 		if stakeUgnot < MinArchitectStakeUgnot {
 			panic("architect license requires at least 1000000ugnot (1.00 GNOT) stake")
 		}
-		rp.ArchitectTokens--
 	} else {
 		if stakeUgnot < MinCharterStakeUgnot {
 			panic("patron charter requires at least 2000000ugnot (2.00 GNOT) stake")
 		}
 	}
+
+	creatorSign := "Architect"
+	if hasProfile && rp != nil {
+		creatorSign = rp.Callsign
+	}
+	newBoss := buildCustomBoss(boss.Wave, name, archetype, carapace, trait, caller, creatorSign, stakeUgnot, height)
+	newBoss.PluginID = pluginID
+	newBoss.PluginPkgPath = pluginPkgPath
+
+	if !hasProfile || rp == nil {
+		rp = enlistRaider(caller, ClassVanguard, "Architect")
+	}
+	if hasToken {
+		rp.ArchitectTokens--
+	}
 	raiders.Set(key, rp)
+	syncLeaderboardEntry(rp)
+
+	recordDeposit(stakeUgnot)
 
 	savedNpcBoss = boss
 	savedNpcContrib = waveContrib
 	savedNpcTelemetry = waveTelemetry
 	hasSavedNpcBoss = true
+	zeroWaveDamagesForTree(savedNpcContrib)
 
 	waveContrib = avl.NewTree()
 	waveTelemetry = WaveTelemetry{}
 
-	boss = buildCustomBoss(savedNpcBoss.Wave, name, archetype, carapace, trait, caller, rp.Callsign, stakeUgnot, height)
+	boss = newBoss
 	chain.Emit("CustomBossForged",
 		"architect", key,
 		"boss", boss.Name,
-		"stake_ugnot", strconv.Itoa(int(stakeUgnot)),
-		"max_hp", strconv.Itoa(int(boss.MaxHP)),
-		"deadline", strconv.Itoa(int(boss.DeadlineHeight)),
+		"stake_ugnot", strconv.FormatInt(stakeUgnot, 10),
+		"max_hp", strconv.FormatInt(boss.MaxHP, 10),
+		"deadline", strconv.FormatInt(boss.DeadlineHeight, 10),
 	)
 	return boss
 }
@@ -590,6 +654,18 @@ func (a byRank) Less(i, j int) bool {
 }
 
 func sortedLeaderboard(limit int) []*RaiderProfile {
+	if topBoard != nil && topBoard.Len() > 0 {
+		entries := topBoard.Top(limit)
+		out := make([]*RaiderProfile, 0, len(entries))
+		for _, e := range entries {
+			if rp, ok := raiders.Get(e.Key).(*RaiderProfile); ok && rp != nil {
+				out = append(out, rp)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
 	list := make([]*RaiderProfile, 0, raiders.Size())
 	raiders.Iterate("", "", func(_ string, val any) bool {
 		if rp, ok := val.(*RaiderProfile); ok && rp != nil {
@@ -647,20 +723,22 @@ func formatGenomeJSONObject(g BossGenome) string {
 	sb.WriteString(ufmt.Sprintf(`"srcArcanistPct":%d,`, g.SrcArcanistPct))
 	sb.WriteString(ufmt.Sprintf(`"srcRoguePct":%d,`, g.SrcRoguePct))
 	sb.WriteString(ufmt.Sprintf(`"srcSpecialPct":%d,`, g.SrcSpecialPct))
-	sb.WriteString(`"originSummary":` + jsonEscape(g.OriginSummary))
+	sb.WriteString(`"originSummary":` + jsonEscape(g.OriginSummary) + `,`)
+	sb.WriteString(ufmt.Sprintf(`"generation":%d,`, g.Generation))
+	sb.WriteString(`"lineageHash":` + jsonEscape(g.LineageHash))
 	sb.WriteString("}")
 	return sb.String()
 }
 
 func formatBossGenomeJSON() string {
 	height := runtime.ChainHeight()
-	refreshAuras(height)
+	view := effectiveBossView(boss, height)
 	var sb strings.Builder
 	sb.WriteString("{")
-	sb.WriteString(ufmt.Sprintf(`"wave":%d,`, boss.Wave))
-	sb.WriteString(`"bossName":` + jsonEscape(boss.Name) + `,`)
-	sb.WriteString(`"enraged":` + strconv.FormatBool(boss.Enraged) + `,`)
-	sb.WriteString(`"genome":` + formatGenomeJSONObject(boss.Genome))
+	sb.WriteString(ufmt.Sprintf(`"wave":%d,`, view.Wave))
+	sb.WriteString(`"bossName":` + jsonEscape(view.Name) + `,`)
+	sb.WriteString(`"enraged":` + strconv.FormatBool(view.Enraged) + `,`)
+	sb.WriteString(`"genome":` + formatGenomeJSONObject(view.Genome))
 	sb.WriteString("}")
 	return sb.String()
 }
@@ -685,14 +763,43 @@ func formatRaiderSummaryJSON(addrStr string) string {
 	sb.WriteString(ufmt.Sprintf(`"relicsMask":%d,`, rp.RelicsMask))
 	sb.WriteString(ufmt.Sprintf(`"architectTokens":%d,`, rp.ArchitectTokens))
 	sb.WriteString(ufmt.Sprintf(`"architectWins":%d,`, rp.ArchitectWins))
+	sb.WriteString(ufmt.Sprintf(`"cursedWins":%d,`, rp.CursedWins))
+	sb.WriteString(ufmt.Sprintf(`"cursedSlashes":%d,`, rp.CursedSlashes))
 	sb.WriteString(`"highestTitle":` + jsonEscape(rp.HighestTitle))
 	sb.WriteString("}")
 	return sb.String()
 }
 
+func buildRaiderSummary(addrStr string) (RaiderSummary, bool) {
+	clean := strings.TrimSpace(addrStr)
+	rp, ok := raiders.Get(clean).(*RaiderProfile)
+	if !ok || rp == nil {
+		return RaiderSummary{}, false
+	}
+	lvl := rp.Level
+	if lvl <= 0 {
+		lvl = computeLevel(rp.XP)
+	}
+	return RaiderSummary{
+		Enlisted:        true,
+		Address:         rp.Address,
+		Callsign:        rp.Callsign,
+		ClassID:         rp.ClassID,
+		Level:           lvl,
+		TotalDamage:     rp.TotalDamage,
+		BossKills:       rp.BossKills,
+		RelicsMask:      rp.RelicsMask,
+		ArchitectTokens: rp.ArchitectTokens,
+		ArchitectWins:   rp.ArchitectWins,
+		CursedWins:      rp.CursedWins,
+		CursedSlashes:   rp.CursedSlashes,
+		HighestTitle:    rp.HighestTitle,
+	}, true
+}
+
 func formatArenaJSON() string {
 	height := runtime.ChainHeight()
-	refreshAuras(height)
+	view := effectiveBossView(boss, height)
 
 	var sb strings.Builder
 	sb.WriteString("{")
@@ -703,27 +810,29 @@ func formatArenaJSON() string {
 	sb.WriteString(ufmt.Sprintf(`"raidersCount":%d,`, raiders.Size()))
 
 	sb.WriteString(`"boss":{`)
-	sb.WriteString(ufmt.Sprintf(`"wave":%d,`, boss.Wave))
-	sb.WriteString(`"name":` + jsonEscape(boss.Name) + `,`)
-	sb.WriteString(`"subtitle":` + jsonEscape(boss.Subtitle) + `,`)
-	sb.WriteString(`"archetype":` + jsonEscape(boss.Archetype) + `,`)
-	sb.WriteString(ufmt.Sprintf(`"maxHp":%d,`, boss.MaxHP))
-	sb.WriteString(ufmt.Sprintf(`"currentHp":%d,`, boss.CurrentHP))
-	sb.WriteString(`"enraged":` + strconv.FormatBool(boss.Enraged) + `,`)
-	sb.WriteString(ufmt.Sprintf(`"sunderCharges":%d,`, boss.SunderCharges))
-	sb.WriteString(ufmt.Sprintf(`"sunderExpiry":%d,`, boss.SunderExpiry))
-	sb.WriteString(ufmt.Sprintf(`"resonanceCharges":%d,`, boss.ResonanceCharges))
-	sb.WriteString(ufmt.Sprintf(`"resonanceExpiry":%d,`, boss.ResonanceExpiry))
-	sb.WriteString(ufmt.Sprintf(`"bountyPoolUgnot":%d,`, boss.BountyPoolUgnot))
-	sb.WriteString(ufmt.Sprintf(`"spawnedHeight":%d,`, boss.SpawnedHeight))
-	sb.WriteString(ufmt.Sprintf(`"totalStrikes":%d,`, boss.TotalStrikes))
-	sb.WriteString(`"isCustom":` + strconv.FormatBool(boss.IsCustom) + `,`)
-	sb.WriteString(`"creator":` + jsonEscape(boss.Creator.String()) + `,`)
-	sb.WriteString(`"creatorCallsign":` + jsonEscape(boss.CreatorCallsign) + `,`)
-	sb.WriteString(ufmt.Sprintf(`"defenderStakeUgnot":%d,`, boss.DefenderStakeUgnot))
-	sb.WriteString(ufmt.Sprintf(`"challengerFeePoolUgnot":%d,`, boss.ChallengerFeePoolUgnot))
-	sb.WriteString(ufmt.Sprintf(`"deadlineHeight":%d,`, boss.DeadlineHeight))
-	sb.WriteString(`"genome":` + formatGenomeJSONObject(boss.Genome))
+	sb.WriteString(ufmt.Sprintf(`"wave":%d,`, view.Wave))
+	sb.WriteString(`"name":` + jsonEscape(view.Name) + `,`)
+	sb.WriteString(`"subtitle":` + jsonEscape(view.Subtitle) + `,`)
+	sb.WriteString(`"archetype":` + jsonEscape(view.Archetype) + `,`)
+	sb.WriteString(ufmt.Sprintf(`"maxHp":%d,`, view.MaxHP))
+	sb.WriteString(ufmt.Sprintf(`"currentHp":%d,`, view.CurrentHP))
+	sb.WriteString(`"enraged":` + strconv.FormatBool(view.Enraged) + `,`)
+	sb.WriteString(ufmt.Sprintf(`"sunderCharges":%d,`, view.SunderCharges))
+	sb.WriteString(ufmt.Sprintf(`"sunderExpiry":%d,`, view.SunderExpiry))
+	sb.WriteString(ufmt.Sprintf(`"resonanceCharges":%d,`, view.ResonanceCharges))
+	sb.WriteString(ufmt.Sprintf(`"resonanceExpiry":%d,`, view.ResonanceExpiry))
+	sb.WriteString(ufmt.Sprintf(`"bountyPoolUgnot":%d,`, view.BountyPoolUgnot))
+	sb.WriteString(ufmt.Sprintf(`"spawnedHeight":%d,`, view.SpawnedHeight))
+	sb.WriteString(ufmt.Sprintf(`"totalStrikes":%d,`, view.TotalStrikes))
+	sb.WriteString(`"isCustom":` + strconv.FormatBool(view.IsCustom) + `,`)
+	sb.WriteString(`"creator":` + jsonEscape(view.Creator.String()) + `,`)
+	sb.WriteString(`"creatorCallsign":` + jsonEscape(view.CreatorCallsign) + `,`)
+	sb.WriteString(ufmt.Sprintf(`"defenderStakeUgnot":%d,`, view.DefenderStakeUgnot))
+	sb.WriteString(ufmt.Sprintf(`"challengerFeePoolUgnot":%d,`, view.ChallengerFeePoolUgnot))
+	sb.WriteString(ufmt.Sprintf(`"deadlineHeight":%d,`, view.DeadlineHeight))
+	sb.WriteString(`"pluginId":` + jsonEscape(view.PluginID) + `,`)
+	sb.WriteString(`"pluginPkgPath":` + jsonEscape(view.PluginPkgPath) + `,`)
+	sb.WriteString(`"genome":` + formatGenomeJSONObject(view.Genome))
 	sb.WriteString(`},`)
 
 	sb.WriteString(`"leaderboard":[`)
@@ -806,7 +915,7 @@ func formatRaiderJSONObject(rp *RaiderProfile, height int64) string {
 	sb.WriteString(`"callsign":` + jsonEscape(rp.Callsign) + `,`)
 	sb.WriteString(`"classId":` + jsonEscape(rp.ClassID) + `,`)
 	sb.WriteString(ufmt.Sprintf(`"totalDamage":%d,`, rp.TotalDamage))
-	sb.WriteString(ufmt.Sprintf(`"waveDamage":%d,`, rp.WaveDamage))
+	sb.WriteString(ufmt.Sprintf(`"waveDamage":%d,`, activeWaveDamage(rp.Address.String())))
 	sb.WriteString(ufmt.Sprintf(`"xp":%d,`, rp.XP))
 	sb.WriteString(ufmt.Sprintf(`"level":%d,`, lvl))
 	sb.WriteString(`"relics":[`)
@@ -825,6 +934,8 @@ func formatRaiderJSONObject(rp *RaiderProfile, height int64) string {
 	sb.WriteString(ufmt.Sprintf(`"totalEarnedUgnot":%d,`, rp.TotalEarnedUgnot))
 	sb.WriteString(ufmt.Sprintf(`"architectTokens":%d,`, rp.ArchitectTokens))
 	sb.WriteString(ufmt.Sprintf(`"architectWins":%d,`, rp.ArchitectWins))
+	sb.WriteString(ufmt.Sprintf(`"cursedWins":%d,`, rp.CursedWins))
+	sb.WriteString(ufmt.Sprintf(`"cursedSlashes":%d,`, rp.CursedSlashes))
 	sb.WriteString(`"highestTitle":` + jsonEscape(rp.HighestTitle))
 	sb.WriteString("}")
 	return sb.String()
@@ -834,7 +945,7 @@ func formatRaiderJSON(addrStr string) string {
 	height := runtime.ChainHeight()
 	clean := strings.TrimSpace(addrStr)
 	if rp, ok := raiders.Get(clean).(*RaiderProfile); ok && rp != nil {
-		return `{"enlisted":true,"chainHeight":` + strconv.Itoa(int(height)) + `,"raider":` + formatRaiderJSONObject(rp, height) + `}`
+		return `{"enlisted":true,"chainHeight":` + strconv.FormatInt(height, 10) + `,"raider":` + formatRaiderJSONObject(rp, height) + `}`
 	}
-	return `{"enlisted":false,"chainHeight":` + strconv.Itoa(int(height)) + `,"raider":null}`
+	return `{"enlisted":false,"chainHeight":` + strconv.FormatInt(height, 10) + `,"raider":null}`
 }

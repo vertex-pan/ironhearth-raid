@@ -2,6 +2,7 @@ package ironhearth
 
 import (
 	"chain/runtime"
+	"strconv"
 	"strings"
 
 	"gno.land/p/moul/txlink/v0"
@@ -9,44 +10,49 @@ import (
 )
 
 func renderNav() string {
-	return "[Arena](?) | [Boss Roster](?:bosses) | [Leaderboard](?:leaderboard) | [Slayer Chronicles](?:chronicles)"
+	return "[Arena](?) | [Boss Roster](?:bosses) | [Cursed Raid](?:cursed) | [Boss Plugins](?:plugins) | [Leaderboard](?:leaderboard) | [Slayer Chronicles](?:chronicles) | [Vault Audit](?:audit)"
 }
 
 func renderArenaHome() string {
 	height := runtime.ChainHeight()
-	refreshAuras(height)
+	view := effectiveBossView(boss, height)
 
 	var sb strings.Builder
 	sb.WriteString("# Ironhearth Raid\n\n")
 	sb.WriteString(renderNav() + "\n\n")
-	sb.WriteString(renderArenaSVGMarkdown() + "\n\n")
+	sb.WriteString(renderArenaSVGMarkdown(view) + "\n\n")
 
 	enrageLabel := ""
-	if boss.Enraged {
+	if view.Enraged {
 		enrageLabel = " | **ENRAGED (+20% Overcharge Active)**"
 	}
 
-	dnaSummary := "**Adaptive DNA:** `Genesis Strain` (Recording attack history for Wave 2 mutation)"
-	if boss.Genome.Active {
+	dnaSummary := "**Adaptive DNA:** `Genesis Strain` (Recording attack history for next wave mutation)"
+	if view.Genome.Active {
 		dnaSummary = ufmt.Sprintf("**Adaptive DNA:** `%s Carapace` (`-35%%` %s / `+35%%` %s) | **Trait:** `%s`",
-			boss.Genome.CarapaceLabel, boss.Genome.ResistClass, boss.Genome.WeakClass, boss.Genome.TraitLabel)
-		if boss.Genome.Trait == TraitRunicDampener {
-			dnaSummary += ufmt.Sprintf(" (`%d/%d Shields`)", boss.Genome.ShieldStacks, boss.Genome.MaxShieldStacks)
+			view.Genome.CarapaceLabel, view.Genome.ResistClass, view.Genome.WeakClass, view.Genome.TraitLabel)
+		if view.Genome.Trait == TraitRunicDampener {
+			dnaSummary += ufmt.Sprintf(" (`%d/%d Shields`)", view.Genome.ShieldStacks, view.Genome.MaxShieldStacks)
 		}
 	}
 
 	sb.WriteString(ufmt.Sprintf(
 		"**Wave %d / %d: %s** (%s) — `%d / %d HP` | **Bounty Pot:** `%s` | **Chain Block:** `%d`%s\n\n%s\n\n",
-		boss.Wave, MaxWaves, boss.Name, boss.Subtitle, boss.CurrentHP, boss.MaxHP, formatGNOT(boss.BountyPoolUgnot), height, enrageLabel, dnaSummary,
+		view.Wave, MaxWaves, view.Name, view.Subtitle, view.CurrentHP, view.MaxHP, formatGNOT(view.BountyPoolUgnot), height, enrageLabel, dnaSummary,
 	))
-	if boss.IsCustom {
-		blocksLeft := boss.DeadlineHeight - height
+	siegeExpired := view.IsCustom && height > view.DeadlineHeight
+	if view.IsCustom {
+		blocksLeft := view.DeadlineHeight - height
 		if blocksLeft < 0 {
 			blocksLeft = 0
 		}
+		expiredNotice := ""
+		if siegeExpired {
+			expiredNotice = " — **EXPIRED (call ClaimBossVictory or strike free to settle)**"
+		}
 		sb.WriteString(ufmt.Sprintf(
-			"**ASMMETRIC CUSTOM SIEGE ACTIVE:** Creator `%s` | **Defender Stake:** `%s` | **Tributes:** `%s` | **Blocks Left:** `%d` (`0.10 GNOT` per strike)\n\n",
-			boss.CreatorCallsign, formatGNOT(boss.DefenderStakeUgnot), formatGNOT(boss.ChallengerFeePoolUgnot), blocksLeft,
+			"**ASYMMETRIC CUSTOM SIEGE ACTIVE:** Creator `%s` | **Defender Stake:** `%s` | **Tributes:** `%s` | **Blocks Left:** `%d` (`0.10 GNOT` per strike)%s\n\n",
+			view.CreatorCallsign, formatGNOT(view.DefenderStakeUgnot), formatGNOT(view.ChallengerFeePoolUgnot), blocksLeft, expiredNotice,
 		))
 	}
 
@@ -56,7 +62,7 @@ func renderArenaHome() string {
 	enlistRogue := txlink.NewLink("Enlist").AddArgs("classID", ClassRogue, "callsign", "NightBlade").URL()
 	strikeBuilder := txlink.NewLink("Strike")
 	specialBuilder := txlink.NewLink("SpecialStrike")
-	if boss.IsCustom {
+	if view.IsCustom && !siegeExpired {
 		strikeBuilder = strikeBuilder.SetSend("100000ugnot")
 		specialBuilder = specialBuilder.SetSend("100000ugnot")
 	}
@@ -74,8 +80,8 @@ func renderArenaHome() string {
 	sb.WriteString("### Class Synergy & Enrage Rules\n\n")
 	sb.WriteString("- **Vanguard (`Sunder Slam`)**: Deals 75 dmg and applies **Armor Sundered (+35% incoming dmg)** for the next 3 hits.\n")
 	sb.WriteString("- **Arcanist (`Arcane Ignition`)**: Deals 70 dmg and grants **Arcane Resonance (+25% crit multiplier)** for the next 2 hits.\n")
-	sb.WriteString("- **Rogue (`Shadow Flurry`)**: Deals **2x Finisher Damage** when the Boss has an active debuff or is at or below 30% HP.\n")
-	sb.WriteString("- **Boss Enrage (`<= 30% HP`)**: All raiders gain **+20% Overcharge Damage** and earn **Relic Badges** when the Boss falls.\n\n")
+	sb.WriteString("- **Rogue (`Shadow Flurry`)**: Deals 65 dmg and **2x Finisher Damage** when the Boss has an active debuff or is at or below Enrage threshold (`<= 30% HP`, or `<= 45% HP` under `Apex Frenzy`).\n")
+	sb.WriteString("- **Boss Enrage (`<= 30% HP`, or `<= 45% HP` under `Apex Frenzy`)**: All raiders gain **+20% Overcharge Damage** and earn **Relic Badges** when the Boss falls.\n\n")
 
 	sb.WriteString("### Recent Combat Chronicle\n\n")
 	if len(combatLog) == 0 {
@@ -134,7 +140,11 @@ func renderBosses() string {
 	var sb strings.Builder
 	sb.WriteString("# 100-Wave Boss Roster\n\n")
 	sb.WriteString(renderNav() + "\n\n")
-	sb.WriteString(ufmt.Sprintf("**Active Boss:** Wave %d / %d — **%s** (`%d / %d HP`)\n\n", boss.Wave, MaxWaves, boss.Name, boss.CurrentHP, boss.MaxHP))
+	siegeSuffix := ""
+	if boss.IsCustom {
+		siegeSuffix = " [CUSTOM SIEGE]"
+	}
+	sb.WriteString(ufmt.Sprintf("**Active Boss:** Wave %d / %d — **%s** (`%d / %d HP`)%s\n\n", boss.Wave, MaxWaves, boss.Name, boss.CurrentHP, boss.MaxHP, siegeSuffix))
 	sb.WriteString("**Bounty Split Rule:** 85% distributed proportionally by wave damage + 15% Killing Blow bonus via pull-payment `ClaimBounty()`.\n\n")
 
 	for actIdx := 0; actIdx < len(actNames); actIdx++ {
@@ -208,7 +218,8 @@ func renderRaider(addrStr string) string {
 	sb.WriteString(renderNav() + "\n\n")
 	rp, ok := raiders.Get(strings.TrimSpace(addrStr)).(*RaiderProfile)
 	if !ok || rp == nil {
-		sb.WriteString(ufmt.Sprintf("Address `%s` has not enlisted in Ironhearth Raid yet.\n", addrStr))
+		safeAddr := strings.NewReplacer("`", "", "\r", "", "\n", "").Replace(strings.TrimSpace(addrStr))
+		sb.WriteString(ufmt.Sprintf("Address `%s` has not enlisted in Ironhearth Raid yet.\n", safeAddr))
 		return sb.String()
 	}
 	sb.WriteString(renderRaiderCardSVGMarkdown(rp) + "\n\n")
@@ -222,8 +233,91 @@ func renderRaider(addrStr string) string {
 	sb.WriteString(ufmt.Sprintf("- **Address:** `%s`\n", rp.Address.String()))
 	sb.WriteString(ufmt.Sprintf("- **Title:** %s | **XP:** %d\n", rp.HighestTitle, rp.XP))
 	sb.WriteString(ufmt.Sprintf("- **Unlocked Relics:** %s\n", relicStr))
-	sb.WriteString(ufmt.Sprintf("- **Total Damage:** %d (Active Wave: %d)\n", rp.TotalDamage, rp.WaveDamage))
-	sb.WriteString(ufmt.Sprintf("- **Boss Kills:** %d | **Total Strikes:** %d | **Architect Wins:** %d (%d Tokens)\n", rp.BossKills, rp.StrikesCount, rp.ArchitectWins, rp.ArchitectTokens))
+	sb.WriteString(ufmt.Sprintf("- **Total Damage:** %d (Active Wave: %d)\n", rp.TotalDamage, activeWaveDamage(rp.Address.String())))
+	sb.WriteString(ufmt.Sprintf("- **Boss Kills:** %d | **Total Strikes:** %d | **Architect Wins:** %d (%d Tokens) | **Cursed Wins:** %d (%d Slashes)\n", rp.BossKills, rp.StrikesCount, rp.ArchitectWins, rp.ArchitectTokens, rp.CursedWins, rp.CursedSlashes))
 	sb.WriteString(ufmt.Sprintf("- **Claimable Bounty:** %s | **Total Earned:** %s\n", formatGNOT(rp.ClaimableUgnot), formatGNOT(rp.TotalEarnedUgnot)))
+	return sb.String()
+}
+
+func renderCursedRooms() string {
+	var sb strings.Builder
+	sb.WriteString("# Cursed Raid: Dark Pact (Commit-Reveal)\n\n")
+	sb.WriteString(renderNav() + "\n\n")
+	sb.WriteString(renderCursedPhaseSVGMarkdown(len(cursedRoomIDs)) + "\n\n")
+
+	createURL := txlink.NewLink("CreateCursedRoom").AddArgs("bossName", "Dread PactFiend", "maxPlayers", "3").SetSend("500000ugnot").URL()
+	sb.WriteString(ufmt.Sprintf("- **Quick Action:** [Create 3-Player Cursed Room (0.50 GNOT)](%s)\n\n", createURL))
+
+	if len(cursedRoomIDs) == 0 {
+		sb.WriteString("_No Cursed Raid lobbies created yet. Create a 3–5 player commit-reveal room above._\n")
+		return sb.String()
+	}
+
+	sb.WriteString("| Room | Boss | Phase | Round | Players | Pool | Boss HP | Domain |\n")
+	sb.WriteString("|---:|---|---|---:|---:|---:|---:|---|\n")
+	for i := len(cursedRoomIDs) - 1; i >= 0; i-- {
+		r, ok := cursedRooms.Get(strconv.Itoa(cursedRoomIDs[i])).(*CursedRoom)
+		if !ok || r == nil {
+			continue
+		}
+		domain := "-"
+		if r.ActiveRound != nil {
+			domain = r.ActiveRound.Domain
+		}
+		sb.WriteString(ufmt.Sprintf("| #%d | %s | `%s` | %d/%d | %d/%d | %s | %d/%d | `%s` |\n",
+			r.ID, r.BossName, r.Phase, r.Round, CursedMaxRounds, len(r.Players), r.MaxPlayers,
+			formatGNOT(r.PoolUgnot), r.BossHP, r.BossMaxHP, domain))
+	}
+	return sb.String()
+}
+
+func renderPlugins() string {
+	var sb strings.Builder
+	sb.WriteString("# Registered Boss Plugins (Cross-Realm)\n\n")
+	sb.WriteString(renderNav() + "\n\n")
+	sb.WriteString("External Gno code realms can implement `BossPlugin` and register via `RegisterBossPlugin(cur, pluginID, plugin)`. Counter modifiers are sandbox-clamped to `[-35%, +35%]`.\n\n")
+
+	if len(pluginOrder) == 0 {
+		sb.WriteString("_No external BossPlugins registered yet._\n")
+		return sb.String()
+	}
+
+	sb.WriteString("| ID | Name | Archetype | Carapace | Trait | Spawns | Source Realm |\n")
+	sb.WriteString("|---|---|---|---|---|---:|---|\n")
+	for _, id := range pluginOrder {
+		rec, ok := bossPlugins.Get(id).(*RegisteredPlugin)
+		if !ok || rec == nil {
+			continue
+		}
+		sb.WriteString(ufmt.Sprintf("| `%s` | %s | `%s` | `%s` | `%s` | %d | `%s` |\n",
+			rec.ID, rec.Name, rec.Archetype, rec.Carapace, rec.Trait, rec.SpawnCount, rec.PkgPath))
+	}
+	return sb.String()
+}
+
+func renderVaultAudit() string {
+	a := computeVaultAudit()
+	status := "SOLVENT"
+	if !a.Solvent {
+		status = "ALERT"
+	}
+	var sb strings.Builder
+	sb.WriteString("# Vault Audit & Conservation Invariants\n\n")
+	sb.WriteString(renderNav() + "\n\n")
+	sb.WriteString(ufmt.Sprintf("**Solvency Status:** `%s` | **Drift:** `%d ugnot` | **DNA Generation:** `#%d` (`%s`)\n\n",
+		status, a.DriftUgnot, a.GenomeGeneration, a.GenomeLineageHash))
+
+	sb.WriteString("| Ledger Metric | Amount (ugnot) | Formatted |\n")
+	sb.WriteString("|---|---:|---:|\n")
+	sb.WriteString(ufmt.Sprintf("| Total Deposited | %d | %s |\n", a.TotalDepositedUgnot, formatGNOT(a.TotalDepositedUgnot)))
+	sb.WriteString(ufmt.Sprintf("| Total Withdrawn | %d | %s |\n", a.TotalWithdrawnUgnot, formatGNOT(a.TotalWithdrawnUgnot)))
+	sb.WriteString(ufmt.Sprintf("| **Net Vault Balance** | **%d** | **%s** |\n", a.NetVaultUgnot, formatGNOT(a.NetVaultUgnot)))
+	sb.WriteString(ufmt.Sprintf("| Raider Claimable Escrow | %d | %s |\n", a.ClaimableUgnot, formatGNOT(a.ClaimableUgnot)))
+	sb.WriteString(ufmt.Sprintf("| Active Boss Bounty Pool | %d | %s |\n", a.ActiveBossPoolUgnot, formatGNOT(a.ActiveBossPoolUgnot)))
+	sb.WriteString(ufmt.Sprintf("| Saved NPC Boss Pool | %d | %s |\n", a.SavedNpcPoolUgnot, formatGNOT(a.SavedNpcPoolUgnot)))
+	sb.WriteString(ufmt.Sprintf("| Cursed Raid Escrow | %d | %s |\n", a.CursedEscrowUgnot, formatGNOT(a.CursedEscrowUgnot)))
+	sb.WriteString(ufmt.Sprintf("| **Total Accounted** | **%d** | **%s** |\n\n", a.TotalAccountedUgnot, formatGNOT(a.TotalAccountedUgnot)))
+	sb.WriteString(ufmt.Sprintf("- **Top-K Leaderboard Cache:** `%d / 64` | **Total Raiders:** `%d` | **Plugins:** `%d` | **Cursed Rooms:** `%d`\n",
+		a.LeaderboardCached, a.TotalRaiders, a.RegisteredPlugins, a.TotalCursedRooms))
 	return sb.String()
 }

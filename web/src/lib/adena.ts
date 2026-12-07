@@ -1,4 +1,4 @@
-import type { ClassID, ForgeBossInput } from "../types/arena";
+import type { ClassID, CursedAction, ForgeBossInput } from "../types/arena";
 
 export interface AdenaAccount {
   address: string;
@@ -199,5 +199,149 @@ export async function txClaimBounty(
     null,
     "",
     "Ironhearth ClaimBounty"
+  );
+}
+
+export async function txSpawnPluginBoss(
+  caller: string,
+  realmPath: string,
+  pluginId: string,
+  stakeUgnot: number
+): Promise<string> {
+  const safeStake = Math.floor(stakeUgnot);
+  if (safeStake <= 0) {
+    throw new Error("Plugin boss stake must be greater than 0 ugnot");
+  }
+  return callRealmMethod(
+    caller,
+    realmPath,
+    "SpawnPluginBoss",
+    [pluginId],
+    `${safeStake}ugnot`,
+    `Ironhearth SpawnPluginBoss (${pluginId})`
+  );
+}
+
+export async function txCreateCursedRoom(
+  caller: string,
+  realmPath: string,
+  bossName: string,
+  maxPlayers: number,
+  stakeUgnot: number
+): Promise<string> {
+  const safePlayers = Math.floor(maxPlayers);
+  if (safePlayers < 3 || safePlayers > 5) {
+    throw new Error("Cursed Raid maxPlayers must be between 3 and 5");
+  }
+  const safeStake = Math.floor(stakeUgnot);
+  if (safeStake < 500_000) {
+    throw new Error("Cursed Raid entry stake must be at least 500000 ugnot (0.50 GNOT)");
+  }
+  return callRealmMethod(
+    caller,
+    realmPath,
+    "CreateCursedRoom",
+    [bossName, String(safePlayers)],
+    `${safeStake}ugnot`,
+    `Ironhearth CreateCursedRoom (${bossName})`
+  );
+}
+
+export async function txJoinCursedRoom(
+  caller: string,
+  realmPath: string,
+  roomId: number,
+  entryStakeUgnot: number
+): Promise<string> {
+  const safeStake = Math.floor(entryStakeUgnot);
+  if (safeStake <= 0) {
+    throw new Error("Cursed Raid entry stake must be positive");
+  }
+  return callRealmMethod(
+    caller,
+    realmPath,
+    "JoinCursedRoom",
+    [String(Math.floor(roomId))],
+    `${safeStake}ugnot`,
+    `Ironhearth JoinCursedRoom (#${roomId})`
+  );
+}
+
+export async function txCancelCursedRoom(
+  caller: string,
+  realmPath: string,
+  roomId: number
+): Promise<string> {
+  return callRealmMethod(
+    caller,
+    realmPath,
+    "CancelCursedRoom",
+    [String(Math.floor(roomId))],
+    "",
+    `Ironhearth CancelCursedRoom (#${roomId})`
+  );
+}
+
+export async function txCommitCursedAction(
+  caller: string,
+  realmPath: string,
+  roomId: number,
+  digestHex: string
+): Promise<string> {
+  return callRealmMethod(
+    caller,
+    realmPath,
+    "CommitCursedAction",
+    [String(Math.floor(roomId)), digestHex.trim().toLowerCase()],
+    "",
+    `Ironhearth CommitCursedAction (#${roomId})`
+  );
+}
+
+export async function txRevealCursedAction(
+  caller: string,
+  realmPath: string,
+  roomId: number,
+  action: CursedAction,
+  salt: string
+): Promise<string> {
+  return callRealmMethod(
+    caller,
+    realmPath,
+    "RevealCursedAction",
+    [String(Math.floor(roomId)), action, salt],
+    "",
+    `Ironhearth RevealCursedAction (#${roomId})`
+  );
+}
+
+export async function txVoteExile(
+  caller: string,
+  realmPath: string,
+  roomId: number,
+  targetAddr: string
+): Promise<string> {
+  return callRealmMethod(
+    caller,
+    realmPath,
+    "VoteExile",
+    [String(Math.floor(roomId)), targetAddr],
+    "",
+    `Ironhearth VoteExile (#${roomId})`
+  );
+}
+
+export async function txResolveCursedTimeout(
+  caller: string,
+  realmPath: string,
+  roomId: number
+): Promise<string> {
+  return callRealmMethod(
+    caller,
+    realmPath,
+    "ResolveCursedTimeout",
+    [String(Math.floor(roomId))],
+    "",
+    `Ironhearth ResolveCursedTimeout (#${roomId})`
   );
 }

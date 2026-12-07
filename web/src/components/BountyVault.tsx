@@ -1,11 +1,17 @@
 import { useState } from "react";
-import type { BossState, ForgeBossInput, RaiderProfile } from "../types/arena";
+import type {
+  BossState,
+  ForgeBossInput,
+  RaiderProfile,
+  RegisteredPlugin,
+} from "../types/arena";
 import {
   MIN_ARCHITECT_STAKE_UGNOT,
   MIN_CHARTER_STAKE_UGNOT,
   customBossMaxHp,
 } from "../lib/practiceEngine";
 import { formatGnot } from "./BossStage";
+import { PluginsPanel } from "./PluginsPanel";
 
 export interface BountyVaultProps {
   boss?: BossState;
@@ -13,6 +19,8 @@ export interface BountyVaultProps {
   bountyPoolUgnot: number;
   totalBountyPaidUgnot: number;
   raider: RaiderProfile | null;
+  plugins?: RegisteredPlugin[];
+  v5Unavailable?: boolean;
   busy: boolean;
   canTransact: boolean;
   isPractice?: boolean;
@@ -20,6 +28,7 @@ export interface BountyVaultProps {
   onFundBounty: (ugnotAmount: number) => void;
   onClaimBounty: () => void;
   onForgeBoss?: (input: ForgeBossInput) => void;
+  onSpawnPluginBoss?: (pluginId: string, stakeUgnot: number) => void;
   onClaimBossVictory?: () => void;
   onSimulateRaiderSiege?: () => void;
   onAdvanceSiegeTimeout?: () => void;
@@ -31,6 +40,8 @@ export function BountyVault({
   bountyPoolUgnot,
   totalBountyPaidUgnot,
   raider,
+  plugins = [],
+  v5Unavailable = false,
   busy,
   canTransact,
   isPractice = true,
@@ -38,11 +49,12 @@ export function BountyVault({
   onFundBounty,
   onClaimBounty,
   onForgeBoss,
+  onSpawnPluginBoss,
   onClaimBossVictory,
   onSimulateRaiderSiege,
   onAdvanceSiegeTimeout,
 }: BountyVaultProps) {
-  const [subTab, setSubTab] = useState<"vault" | "maker">("vault");
+  const [subTab, setSubTab] = useState<"vault" | "maker" | "plugins">("vault");
   const [gnotInput, setGnotInput] = useState("1");
   const [inputErr, setInputErr] = useState<string | null>(null);
 
@@ -117,7 +129,7 @@ export function BountyVault({
                   }
             }
           >
-            <span>Boss Maker</span>
+            <span>Maker</span>
             {(tokens > 0 || isCustomActive) && (
               <span
                 className="font-mono-num rounded px-1.5 py-0.5 text-[10px] font-bold"
@@ -130,6 +142,27 @@ export function BountyVault({
               </span>
             )}
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === "plugins"}
+            onClick={() => setSubTab("plugins")}
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors"
+            style={
+              subTab === "plugins"
+                ? {
+                    backgroundColor: "var(--emerald-soft)",
+                    color: "var(--text-accent)",
+                    boxShadow: "inset 0 0 0 1.5px var(--emerald)",
+                  }
+                : {
+                    backgroundColor: "var(--bg-pod)",
+                    color: "var(--text-secondary)",
+                  }
+            }
+          >
+            <span>Plugins ({plugins.length})</span>
+          </button>
         </div>
 
         <div className="text-right font-mono-num text-xs">
@@ -140,7 +173,19 @@ export function BountyVault({
         </div>
       </div>
 
-      {subTab === "vault" ? (
+      {subTab === "plugins" ? (
+        <PluginsPanel
+          plugins={plugins}
+          isCustomActive={isCustomActive}
+          minStakeUgnot={minStakeUgnot}
+          busy={busy}
+          canTransact={canTransact}
+          v5Unavailable={v5Unavailable}
+          onSpawnPluginBoss={(pluginId, ugnot) =>
+            onSpawnPluginBoss?.(pluginId, ugnot)
+          }
+        />
+      ) : subTab === "vault" ? (
         <div className="space-y-3">
           {/* Claimable Pull-Payment Card (Strict Gold Scope) */}
           <div

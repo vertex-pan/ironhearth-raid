@@ -107,6 +107,17 @@ export function BossStage({
             >
               Block #{chainHeight}
             </span>
+            {boss.pluginId && (
+              <span
+                className="font-mono-num rounded px-1.5 py-0.5 text-[10px] font-bold"
+                style={{
+                  backgroundColor: "var(--bg-icon-box)",
+                  color: "var(--emerald)",
+                }}
+              >
+                PLUGIN: {boss.pluginId}
+              </span>
+            )}
             {loading && (
               <span
                 className="font-mono-num text-[11px] font-semibold"
@@ -424,7 +435,16 @@ export function BossStage({
                 style={{ color: "var(--text-accent)" }}
               >
                 DNA: {genome.carapaceLabel}
+                {typeof genome.generation === "number" ? ` (Gen #${genome.generation})` : ""}
               </span>
+              {genome.lineageHash && (
+                <span
+                  className="font-mono-num text-[10px]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  [{genome.lineageHash.slice(0, 8)}]
+                </span>
+              )}
               <span
                 className="font-mono-num rounded px-1.5 py-0.5 text-[10px] font-bold"
                 style={{

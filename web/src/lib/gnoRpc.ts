@@ -1,4 +1,10 @@
-import type { ArenaState, RaiderStateResponse } from "../types/arena";
+import type {
+  ArenaState,
+  CursedRoom,
+  RaiderStateResponse,
+  RegisteredPlugin,
+  VaultAuditSnapshot,
+} from "../types/arena";
 
 export const DEFAULT_RPC_URL =
   import.meta.env.VITE_GNO_RPC_URL || "https://rpc.onyx.testnets.gno.land:443";
@@ -149,4 +155,31 @@ export async function fetchGnowebRender(
 export function realmToGnowebUrl(realmPath: string): string {
   const clean = realmPath.replace(/^gno\.land/, "");
   return `${ONYX_GNOWEB_BASE}${clean}`;
+}
+
+export async function fetchCursedRooms(
+  rpcUrl: string,
+  realmPath: string
+): Promise<CursedRoom[]> {
+  const raw = await abciQuery(rpcUrl, "vm/qeval", `${realmPath}.GetCursedRoomsJSON()`);
+  const unquoted = parseGnoEvalString(raw);
+  return JSON.parse(unquoted) as CursedRoom[];
+}
+
+export async function fetchPlugins(
+  rpcUrl: string,
+  realmPath: string
+): Promise<RegisteredPlugin[]> {
+  const raw = await abciQuery(rpcUrl, "vm/qeval", `${realmPath}.GetPluginsJSON()`);
+  const unquoted = parseGnoEvalString(raw);
+  return JSON.parse(unquoted) as RegisteredPlugin[];
+}
+
+export async function fetchVaultAudit(
+  rpcUrl: string,
+  realmPath: string
+): Promise<VaultAuditSnapshot> {
+  const raw = await abciQuery(rpcUrl, "vm/qeval", `${realmPath}.GetVaultAuditJSON()`);
+  const unquoted = parseGnoEvalString(raw);
+  return JSON.parse(unquoted) as VaultAuditSnapshot;
 }

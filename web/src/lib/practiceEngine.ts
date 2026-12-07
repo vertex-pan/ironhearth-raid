@@ -6,8 +6,20 @@ import type {
   CombatLogEntry,
   ForgeBossInput,
   RaiderProfile,
+  RegisteredPlugin,
   WaveTelemetry,
 } from "../types/arena";
+import {
+  MAX_WAVES,
+  bossMaxHPForWave,
+  getBossBlueprint,
+  normalizeWave,
+  practiceBountyForWave,
+} from "./bossRoster";
+import { sha256HexFallback, utf8Bytes } from "./cursedCrypto";
+
+export const GENESIS_LINEAGE_HASH =
+  "dd412d10bbf0792650e02aa88d0a70939b4aebbb22535d0a5dd15cf395e15d65";
 
 export const SURVIVAL_WINDOW_BLOCKS = 40;
 export const MIN_ARCHITECT_STAKE_UGNOT = 1_000_000;
@@ -19,13 +31,6 @@ export function customBossMaxHp(stakeUgnot: number): number {
   const hp = 1600 + Math.floor(stakeUgnot / 1_000_000) * 400;
   return Math.min(MAX_CUSTOM_BOSS_HP, Math.max(1600, hp));
 }
-import {
-  MAX_WAVES,
-  bossMaxHPForWave,
-  getBossBlueprint,
-  normalizeWave,
-  practiceBountyForWave,
-} from "./bossRoster";
 
 export const PRACTICE_PLAYER_ADDR = "g1practice000ironhearth000raider00001";
 const ALLY_VANGUARD_ADDR = "g1ally00000ironhearth000vanguard0002";
@@ -72,6 +77,26 @@ export const CLASS_CONFIG: Record<
   },
 };
 
+function titleRank(title: string): number {
+  if (!title || title === "Tavern Initiate") return 0;
+  if (title === "Cursed Survivor") return 320;
+  if (title === "Siege Breaker") return 350;
+  if (title === "Dark Pact Master") return 360;
+  if (title === "Master Architect") return 400;
+  if (title === "Wave 100 Grand Slayer") return 1000;
+  const vetMatch = title.match(/^Wave (\d+) Veteran$/);
+  if (vetMatch) return 100 + Number(vetMatch[1]);
+  const slayerMatch = title.match(/^Wave (\d+) Slayer$/);
+  if (slayerMatch) return 200 + Number(slayerMatch[1]);
+  return 0;
+}
+
+export function upgradeTitle(current: string, candidate: string): string {
+  if (!candidate) return current;
+  if (!current || titleRank(candidate) >= titleRank(current)) return candidate;
+  return current;
+}
+
 function computeLevel(xp: number): number {
   return xp <= 0 ? 1 : 1 + Math.floor(xp / 250);
 }
@@ -117,10 +142,17 @@ export function genesisGenome(): BossGenome {
     srcRoguePct: 0,
     srcSpecialPct: 0,
     originSummary: "Genesis Strain: Recording Attack DNA",
+    generation: 0,
+    lineageHash: GENESIS_LINEAGE_HASH,
   };
 }
 
-function evolveGenomeFromTelemetry(prevWave: number, tel: WaveTelemetry): BossGenome {
+function evolveGenomeFromTelemetry(
+  prevWave: number,
+  tel: WaveTelemetry,
+  prevGeneration = 0,
+  prevLineageHash = GENESIS_LINEAGE_HASH
+): BossGenome {
   const totalClass = tel.vanguardDamage + tel.arcanistDamage + tel.rogueDamage;
   if (totalClass <= 0) return genesisGenome();
 
@@ -138,7 +170,7 @@ function evolveGenomeFromTelemetry(prevWave: number, tel: WaveTelemetry): BossGe
   let weakClass: ClassID = "arcanist";
 
   if (
-    tel.arcanistDamage >= tel.vanguardDamage &&
+    tel.arcanistDamage > tel.vanguardDamage &&
     tel.arcanistDamage >= tel.rogueDamage
   ) {
     carapace = "nullward";
@@ -172,6 +204,13 @@ function evolveGenomeFromTelemetry(prevWave: number, tel: WaveTelemetry): BossGe
     maxShieldStacks = 3;
   }
 
+  const generation = prevGeneration + 1;
+  const lineageHash = sha256HexFallback(
+    utf8Bytes(
+      `${prevLineageHash}|${generation}|${prevWave}|${carapace}|${trait}|${srcVanguardPct}|${srcArcanistPct}|${srcRoguePct}|${srcSpecialPct}`
+    )
+  );
+
   return {
     active: true,
     carapace,
@@ -188,6 +227,8 @@ function evolveGenomeFromTelemetry(prevWave: number, tel: WaveTelemetry): BossGe
     srcRoguePct,
     srcSpecialPct,
     originSummary: `Adapted from W${prevWave} (${srcVanguardPct}% V / ${srcArcanistPct}% A / ${srcRoguePct}% R, ${srcSpecialPct}% Special)`,
+    generation,
+    lineageHash,
   };
 }
 
@@ -229,14 +270,17 @@ function buildWaveBoss(
 }
 
 export function createInitialPracticeState(): ArenaState {
+  const initialBoss = buildWaveBoss(1, 12040, genesisGenome());
   return {
     chainHeight: 12040,
     totalRaidDamage: 0,
     totalBossesSlain: 0,
     totalBountyPaidUgnot: 0,
     raidersCount: 2,
-    boss: buildWaveBoss(1, 12040, genesisGenome()),
+    boss: initialBoss,
     waveTelemetry: emptyTelemetry(),
+    practiceDepositedUgnot: initialBoss.bountyPoolUgnot,
+    practiceWithdrawnUgnot: 0,
     leaderboard: [
       {
         address: ALLY_VANGUARD_ADDR,
@@ -410,6 +454,25 @@ export function practiceAttack(
     if (dmg < 1) dmg = 1;
   }
 
+  if (next.boss.pluginId) {
+    const hpPct =
+      next.boss.maxHp > 0
+        ? Math.floor((next.boss.currentHp * 100) / next.boss.maxHp)
+        : 0;
+    const rawBonus = evalPracticePluginBonus(
+      next.boss.pluginId,
+      raider.classId,
+      isSpecial,
+      hpPct
+    );
+    const bonus = Math.max(-35, Math.min(35, rawBonus));
+    if (bonus !== 0) {
+      dmg = Math.max(1, Math.floor((dmg * (100 + bonus)) / 100));
+      if (bonus > 0) crit = true;
+      tags.push(`Plugin ${bonus > 0 ? "+" : ""}${bonus}%`);
+    }
+  }
+
   if (isSpecial) {
     if (raider.classId === "rogue") {
       if (
@@ -508,19 +571,22 @@ export function practiceAttack(
 
     raider.bossKills += 1;
     const wasCustom = Boolean(next.boss.isCustom);
-    if (wasCustom) {
-      raider.highestTitle = "Siege Breaker";
-    } else {
-      raider.highestTitle =
-        next.boss.wave === MAX_WAVES
-          ? "Wave 100 Grand Slayer"
-          : `Wave ${next.boss.wave} Slayer`;
-    }
+    const candidateTitle = wasCustom
+      ? "Siege Breaker"
+      : next.boss.wave === MAX_WAVES
+      ? "Wave 100 Grand Slayer"
+      : `Wave ${next.boss.wave} Slayer`;
+    raider.highestTitle = upgradeTitle(raider.highestTitle, candidateTitle);
     if (!wasCustom && next.boss.wave % 10 === 0) {
       raider.architectTokens = (raider.architectTokens ?? 0) + 1;
     }
 
-    const nextGenome = evolveGenomeFromTelemetry(next.boss.wave, tel);
+    const nextGenome = evolveGenomeFromTelemetry(
+      next.boss.wave,
+      tel,
+      genome.generation ?? 0,
+      genome.lineageHash || GENESIS_LINEAGE_HASH
+    );
     const mutationDesc = wasCustom
       ? "Raiders Breached Siege"
       : `${nextGenome.carapaceLabel} + ${nextGenome.traitLabel}`;
@@ -559,16 +625,24 @@ export function practiceAttack(
       if (next.savedNpcBoss) {
         next.boss = next.savedNpcBoss;
         next.waveTelemetry = next.savedNpcTelemetry || emptyTelemetry();
+        for (const r of next.leaderboard) {
+          r.waveDamage = next.savedNpcWaveDamage?.[r.address] ?? 0;
+        }
         next.savedNpcBoss = undefined;
         next.savedNpcTelemetry = undefined;
+        next.savedNpcWaveDamage = undefined;
       } else {
         next.waveTelemetry = emptyTelemetry();
         next.boss = buildWaveBoss(1, height, genesisGenome());
+        next.practiceDepositedUgnot =
+          (next.practiceDepositedUgnot ?? 0) + next.boss.bountyPoolUgnot;
       }
     } else {
       next.waveTelemetry = emptyTelemetry();
       const nextWave = next.boss.wave >= MAX_WAVES ? 1 : next.boss.wave + 1;
       next.boss = buildWaveBoss(nextWave, height, nextGenome);
+      next.practiceDepositedUgnot =
+        (next.practiceDepositedUgnot ?? 0) + next.boss.bountyPoolUgnot;
     }
   }
 
@@ -622,6 +696,9 @@ export function practiceForgeCustomBoss(
     throw new Error("Patron Charter requires at least 2.00 GNOT stake.");
   }
 
+  next.savedNpcWaveDamage = Object.fromEntries(
+    next.leaderboard.map((r) => [r.address, r.waveDamage])
+  );
   for (const r of next.leaderboard) {
     r.waveDamage = 0;
   }
@@ -697,10 +774,75 @@ export function practiceForgeCustomBoss(
       srcRoguePct: 0,
       srcSpecialPct: 0,
       originSummary: `Forged by ${raider.callsign}`,
+      generation: (next.savedNpcBoss.genome?.generation ?? 0) + 1,
+      lineageHash: sha256HexFallback(
+        utf8Bytes(
+          `${next.savedNpcBoss.genome?.lineageHash || GENESIS_LINEAGE_HASH}|custom|${cleanName}|${input.carapace}|${input.trait}`
+        )
+      ),
     },
   };
 
+  next.practiceDepositedUgnot = (next.practiceDepositedUgnot ?? 0) + stakeUgnot;
   next.leaderboard = sortLeaderboard(next.leaderboard);
+  return next;
+}
+
+export function evalPracticePluginBonus(
+  pluginId: string,
+  classId: ClassID,
+  isSpecial: boolean,
+  hpPct: number
+): number {
+  if (pluginId === "onyx-tax-collector") {
+    if (hpPct > 50 && isSpecial) return -20;
+    if (hpPct <= 50 && classId === "arcanist") return 25;
+    return 0;
+  }
+  if (pluginId === "epoch-clockwarden") {
+    if (hpPct > 45 && classId === "rogue") return -15;
+    if (hpPct <= 45 && classId === "vanguard") return 20;
+    return 0;
+  }
+  return 0;
+}
+
+export function practiceSpawnPluginBoss(
+  prev: ArenaState,
+  addr: string,
+  plugin: RegisteredPlugin,
+  stakeUgnot: number
+): ArenaState {
+  const arch =
+    plugin.archetype === "drake" ||
+    plugin.archetype === "golem" ||
+    plugin.archetype === "lich" ||
+    plugin.archetype === "wyrm"
+      ? plugin.archetype
+      : "golem";
+  const car =
+    plugin.carapace === "ironplate" ||
+    plugin.carapace === "nullward" ||
+    plugin.carapace === "shadowscale"
+      ? plugin.carapace
+      : "ironplate";
+  const tr =
+    plugin.trait === "runic_dampener" ||
+    plugin.trait === "hardened_hide" ||
+    plugin.trait === "apex_frenzy"
+      ? plugin.trait
+      : "runic_dampener";
+
+  const next = practiceForgeCustomBoss(prev, addr, {
+    name: plugin.name,
+    archetype: arch,
+    carapace: car,
+    trait: tr,
+    stakeUgnot,
+  });
+  next.boss.subtitle = plugin.title;
+  next.boss.pluginId = plugin.id;
+  next.boss.pluginPkgPath = plugin.pkgPath;
   return next;
 }
 
@@ -715,6 +857,8 @@ export function practiceSimulateRaiderSiege(prev: ArenaState): {
   staged.boss.challengerFeePoolUgnot =
     (staged.boss.challengerFeePoolUgnot ?? 0) + SIEGE_TRIBUTE_UGNOT;
   staged.boss.bountyPoolUgnot += SIEGE_TRIBUTE_UGNOT;
+  staged.practiceDepositedUgnot =
+    (staged.practiceDepositedUgnot ?? 0) + SIEGE_TRIBUTE_UGNOT;
 
   const allyAddr =
     staged.boss.totalStrikes % 2 === 0 ? ALLY_VANGUARD_ADDR : ALLY_ARCANIST_ADDR;
@@ -749,9 +893,26 @@ export function practiceClaimBossVictory(
   if (creator) {
     creator.claimableUgnot += architectPayout;
     creator.architectWins = (creator.architectWins ?? 0) + 1;
-    creator.highestTitle = "Master Architect";
+    creator.highestTitle = upgradeTitle(creator.highestTitle, "Master Architect");
   }
   next.totalBountyPaidUgnot += architectPayout;
+
+  const activeChallengers = next.leaderboard.filter(
+    (r) => r.waveDamage > 0
+  ).length;
+  const tel = next.waveTelemetry || emptyTelemetry();
+  const totalClassDmg =
+    tel.vanguardDamage + tel.arcanistDamage + tel.rogueDamage;
+  const vanguardPct =
+    totalClassDmg > 0
+      ? Math.floor((tel.vanguardDamage * 100) / totalClassDmg)
+      : 0;
+  const arcanistPct =
+    totalClassDmg > 0
+      ? Math.floor((tel.arcanistDamage * 100) / totalClassDmg)
+      : 0;
+  const roguePct =
+    totalClassDmg > 0 ? Math.max(0, 100 - vanguardPct - arcanistPct) : 0;
 
   for (const r of next.leaderboard) {
     r.waveDamage = 0;
@@ -766,8 +927,11 @@ export function practiceClaimBossVictory(
       slayerAddr: next.boss.creator || PRACTICE_PLAYER_ADDR,
       slayerCallsign: next.boss.creatorCallsign || "Architect",
       bountyDistributedUgnot: architectPayout,
-      raidersCount: next.boss.totalStrikes,
+      raidersCount: activeChallengers,
       defeatedHeight: next.chainHeight,
+      vanguardPct,
+      arcanistPct,
+      roguePct,
       spawnedMutation: "Architect Defended Siege",
       isCustom: true,
     },
@@ -778,11 +942,17 @@ export function practiceClaimBossVictory(
     next.boss = next.savedNpcBoss;
     next.boss.bountyPoolUgnot += extraSponsored;
     next.waveTelemetry = next.savedNpcTelemetry || emptyTelemetry();
+    for (const r of next.leaderboard) {
+      r.waveDamage = next.savedNpcWaveDamage?.[r.address] ?? 0;
+    }
     next.savedNpcBoss = undefined;
     next.savedNpcTelemetry = undefined;
+    next.savedNpcWaveDamage = undefined;
   } else {
     next.waveTelemetry = emptyTelemetry();
     next.boss = buildWaveBoss(1, next.chainHeight, genesisGenome());
+    next.practiceDepositedUgnot =
+      (next.practiceDepositedUgnot ?? 0) + next.boss.bountyPoolUgnot;
   }
 
   next.leaderboard = sortLeaderboard(next.leaderboard);
@@ -792,6 +962,12 @@ export function practiceClaimBossVictory(
 export function practiceJumpWave(prev: ArenaState, wave: number): ArenaState {
   const next = cloneState(prev);
   next.chainHeight += 1;
+  const removedPool =
+    next.boss.bountyPoolUgnot + (next.savedNpcBoss?.bountyPoolUgnot ?? 0);
+  next.savedNpcBoss = undefined;
+  next.savedNpcTelemetry = undefined;
+  next.savedNpcWaveDamage = undefined;
+
   for (const r of next.leaderboard) {
     r.waveDamage = 0;
   }
@@ -799,6 +975,8 @@ export function practiceJumpWave(prev: ArenaState, wave: number): ArenaState {
   const w = normalizeWave(wave);
   if (w === 1) {
     next.boss = buildWaveBoss(1, next.chainHeight, genesisGenome());
+    next.practiceDepositedUgnot =
+      (next.practiceDepositedUgnot ?? 0) - removedPool + next.boss.bountyPoolUgnot;
     return next;
   }
 
@@ -812,8 +990,10 @@ export function practiceJumpWave(prev: ArenaState, wave: number): ArenaState {
     specialDamage: traitCycle === 0 ? 720 : 280,
     strikesToKill: traitCycle === 2 ? 4 : 8,
   };
-  const evolved = evolveGenomeFromTelemetry(w - 1, simTel);
+  const evolved = evolveGenomeFromTelemetry(w - 1, simTel, Math.max(0, w - 2));
   next.boss = buildWaveBoss(w, next.chainHeight, evolved);
+  next.practiceDepositedUgnot =
+    (next.practiceDepositedUgnot ?? 0) - removedPool + next.boss.bountyPoolUgnot;
   return next;
 }
 
@@ -832,7 +1012,9 @@ export function practiceFundBounty(
 ): ArenaState {
   const next = cloneState(prev);
   next.chainHeight += 1;
-  next.boss.bountyPoolUgnot += Math.floor(ugnotAmount);
+  const added = Math.floor(ugnotAmount);
+  next.boss.bountyPoolUgnot += added;
+  next.practiceDepositedUgnot = (next.practiceDepositedUgnot ?? 0) + added;
   return next;
 }
 
@@ -848,5 +1030,6 @@ export function practiceClaimBounty(
   const claimed = raider.claimableUgnot;
   raider.claimableUgnot = 0;
   raider.totalEarnedUgnot += claimed;
+  next.practiceWithdrawnUgnot = (next.practiceWithdrawnUgnot ?? 0) + claimed;
   return { next, claimed };
 }

@@ -9,19 +9,30 @@ import {
   DEFAULT_REALM_PATH,
   DEFAULT_RPC_URL,
   fetchArenaState,
+  fetchCursedRooms,
   fetchGnowebRender,
+  fetchPlugins,
   fetchRaiderState,
+  fetchVaultAudit,
 } from "./lib/gnoRpc";
 import {
   connectAdena,
   isAdenaInstalled,
+  txCancelCursedRoom,
   txClaimBossVictory,
   txClaimBounty,
+  txCommitCursedAction,
+  txCreateCursedRoom,
   txEnlist,
   txForgeCustomBoss,
   txFundBounty,
+  txJoinCursedRoom,
+  txResolveCursedTimeout,
+  txRevealCursedAction,
+  txSpawnPluginBoss,
   txSpecialStrike,
   txStrike,
+  txVoteExile,
 } from "./lib/adena";
 import {
   PRACTICE_PLAYER_ADDR,
@@ -36,17 +47,33 @@ import {
   practiceFundBounty,
   practiceJumpWave,
   practiceSimulateRaiderSiege,
+  practiceSpawnPluginBoss,
 } from "./lib/practiceEngine";
+import {
+  INITIAL_PRACTICE_PLUGINS,
+  computePracticeVaultAudit,
+  practiceCancelCursedRoom,
+  practiceCommitCursedAction,
+  practiceCreateCursedRoom,
+  practiceFillCursedBots,
+  practiceRevealCursedAction,
+  practiceVoteExile,
+  type PracticeCursedInternal,
+} from "./lib/practiceV5";
 import { MAX_WAVES, getBossBlueprint } from "./lib/bossRoster";
 import { soundFX } from "./lib/sound";
 import type {
   ArenaState,
   ClassID,
+  CursedAction,
+  CursedRoom,
   FloatingPopup,
   ForgeBossInput,
   MobileTab,
   RaiderProfile,
+  RegisteredPlugin,
   ThemeMode,
+  VaultAuditSnapshot,
 } from "./types/arena";
 
 const REALM_STORAGE_KEY = "ironhearth_realm_path";
@@ -113,8 +140,19 @@ export default function App() {
   const [practiceArena, setPracticeArena] = useState<ArenaState>(() =>
     createInitialPracticeState()
   );
+  const [practiceCursedRooms, setPracticeCursedRooms] = useState<
+    PracticeCursedInternal[]
+  >([]);
+  const [practicePlugins, setPracticePlugins] = useState<RegisteredPlugin[]>(
+    () => INITIAL_PRACTICE_PLUGINS
+  );
+
   const [onyxArena, setOnyxArena] = useState<ArenaState | null>(null);
   const [onyxRaider, setOnyxRaider] = useState<RaiderProfile | null>(null);
+  const [onyxCursedRooms, setOnyxCursedRooms] = useState<CursedRoom[]>([]);
+  const [onyxPlugins, setOnyxPlugins] = useState<RegisteredPlugin[]>([]);
+  const [onyxAudit, setOnyxAudit] = useState<VaultAuditSnapshot | null>(null);
+  const [onyxV5Unavailable, setOnyxV5Unavailable] = useState(false);
 
   const [walletAddr, setWalletAddr] = useState<string | null>(null);
   const [selectedClass, setSelectedClass] = useState<ClassID>("vanguard");
@@ -165,6 +203,27 @@ export default function App() {
       if (walletAddr) {
         const rRes = await fetchRaiderState(rpcUrl, realmPath, walletAddr);
         setOnyxRaider(rRes.raider);
+      }
+
+      const [roomsRes, pluginsRes, auditRes] = await Promise.allSettled([
+        fetchCursedRooms(rpcUrl, realmPath),
+        fetchPlugins(rpcUrl, realmPath),
+        fetchVaultAudit(rpcUrl, realmPath),
+      ]);
+      if (
+        roomsRes.status === "fulfilled" &&
+        pluginsRes.status === "fulfilled" &&
+        auditRes.status === "fulfilled"
+      ) {
+        setOnyxCursedRooms(roomsRes.value);
+        setOnyxPlugins(pluginsRes.value);
+        setOnyxAudit(auditRes.value);
+        setOnyxV5Unavailable(false);
+      } else {
+        setOnyxCursedRooms([]);
+        setOnyxPlugins([]);
+        setOnyxAudit(null);
+        setOnyxV5Unavailable(true);
       }
     } catch (err) {
       setErrorMsg(
@@ -311,7 +370,8 @@ export default function App() {
     if (!walletAddr) return;
     setBusy(true);
     try {
-      const tribute = activeArena.boss.isCustom ? SIEGE_TRIBUTE_UGNOT : 0;
+      const tribute =
+        activeArena.boss.isCustom && !isCustomBossExpired ? SIEGE_TRIBUTE_UGNOT : 0;
       const hash = await txStrike(walletAddr, realmPath, tribute);
       triggerCombatFX(55, false, "On-Chain Strike", false, selectedClass, false);
       setStatusMsg(`Strike broadcast (${hash}). Syncing Onyx block...`);
@@ -353,7 +413,8 @@ export default function App() {
     if (!walletAddr) return;
     setBusy(true);
     try {
-      const tribute = activeArena.boss.isCustom ? SIEGE_TRIBUTE_UGNOT : 0;
+      const tribute =
+        activeArena.boss.isCustom && !isCustomBossExpired ? SIEGE_TRIBUTE_UGNOT : 0;
       const hash = await txSpecialStrike(walletAddr, realmPath, tribute);
       triggerCombatFX(
         75,
@@ -449,11 +510,11 @@ export default function App() {
     }
   };
 
-  const handleRefreshGnoweb = async () => {
+  const handleRefreshGnoweb = async (subpath = "") => {
     setGnowebLoading(true);
     setGnowebError(null);
     try {
-      const md = await fetchGnowebRender(rpcUrl, realmPath, "");
+      const md = await fetchGnowebRender(rpcUrl, realmPath, subpath);
       setGnowebMarkdown(md);
     } catch (err) {
       setGnowebError(
@@ -584,6 +645,296 @@ export default function App() {
     }
   };
 
+  const handleSpawnPluginBoss = async (pluginId: string, stakeUgnot: number) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    if (mode === "practice") {
+      try {
+        const plugin = practicePlugins.find((p) => p.id === pluginId);
+        if (!plugin) throw new Error("Plugin not found");
+        const next = practiceSpawnPluginBoss(
+          practiceArena,
+          PRACTICE_PLAYER_ADDR,
+          plugin,
+          stakeUgnot
+        );
+        setPracticeArena(next);
+        setPracticePlugins((prev) =>
+          prev.map((p) =>
+            p.id === pluginId ? { ...p, spawnCount: p.spawnCount + 1 } : p
+          )
+        );
+        setPopups([]);
+        soundFX.playSpecial("vanguard");
+        setMobileTab("raid");
+        setStatusMsg(
+          `Summoned plugin boss "${plugin.name}" (${next.boss.maxHp.toLocaleString()} HP).`
+        );
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "SpawnPluginBoss failed");
+      }
+      return;
+    }
+
+    if (!walletAddr) {
+      setErrorMsg("Connect Adena Wallet to summon a Plugin Boss.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const hash = await txSpawnPluginBoss(walletAddr, realmPath, pluginId, stakeUgnot);
+      soundFX.playSpecial("vanguard");
+      setStatusMsg(`SpawnPluginBoss broadcast (${hash}).`);
+      await loadOnyxState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "SpawnPluginBoss failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateCursedRoom = async (
+    bossName: string,
+    maxPlayers: number,
+    stakeUgnot: number
+  ) => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    if (mode === "practice") {
+      try {
+        const res = practiceCreateCursedRoom(
+          practiceArena,
+          practiceCursedRooms,
+          bossName,
+          maxPlayers,
+          stakeUgnot
+        );
+        setPracticeArena(res.arena);
+        setPracticeCursedRooms(res.rooms);
+        soundFX.playCoin();
+        setStatusMsg(`Opened Cursed Room #${res.roomId}. Fill AI allies to start Round 1.`);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "CreateCursedRoom failed");
+      }
+      return;
+    }
+
+    if (!walletAddr) {
+      setErrorMsg("Connect Adena Wallet to open a Cursed Raid room.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const hash = await txCreateCursedRoom(
+        walletAddr,
+        realmPath,
+        bossName,
+        maxPlayers,
+        stakeUgnot
+      );
+      soundFX.playCoin();
+      setStatusMsg(`CreateCursedRoom broadcast (${hash}).`);
+      await loadOnyxState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "CreateCursedRoom failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJoinCursedRoom = async (roomId: number, entryStakeUgnot: number) => {
+    setErrorMsg(null);
+    if (mode !== "onyx" || !walletAddr) return;
+    setBusy(true);
+    try {
+      const hash = await txJoinCursedRoom(walletAddr, realmPath, roomId, entryStakeUgnot);
+      soundFX.playCoin();
+      setStatusMsg(`JoinCursedRoom broadcast (${hash}).`);
+      await loadOnyxState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "JoinCursedRoom failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFillCursedBots = (roomId: number) => {
+    setErrorMsg(null);
+    try {
+      const res = practiceFillCursedBots(practiceArena, practiceCursedRooms, roomId);
+      setPracticeArena(res.arena);
+      setPracticeCursedRooms(res.rooms);
+      setStatusMsg(`Cursed Room #${roomId} filled — Round 1 Commit phase active!`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Fill bots failed");
+    }
+  };
+
+  const handleCancelCursedRoom = async (roomId: number) => {
+    setErrorMsg(null);
+    if (mode === "practice") {
+      try {
+        const res = practiceCancelCursedRoom(practiceArena, practiceCursedRooms, roomId);
+        setPracticeArena(res.arena);
+        setPracticeCursedRooms(res.rooms);
+        setStatusMsg(`Room #${roomId} cancelled and stakes credited.`);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "CancelCursedRoom failed");
+      }
+      return;
+    }
+
+    if (!walletAddr) return;
+    setBusy(true);
+    try {
+      const hash = await txCancelCursedRoom(walletAddr, realmPath, roomId);
+      setStatusMsg(`CancelCursedRoom broadcast (${hash}).`);
+      await loadOnyxState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "CancelCursedRoom failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCommitCursedAction = async (
+    roomId: number,
+    action: CursedAction,
+    _salt: string,
+    digestHex: string
+  ) => {
+    setErrorMsg(null);
+    if (mode === "practice") {
+      setBusy(true);
+      try {
+        const res = await practiceCommitCursedAction(
+          practiceArena,
+          practiceCursedRooms,
+          roomId,
+          digestHex
+        );
+        setPracticeArena(res.arena);
+        setPracticeCursedRooms(res.rooms);
+        soundFX.playHit(false);
+        setStatusMsg(`Committed sealed ${action} digest to Room #${roomId}. Reveal now!`);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "CommitCursedAction failed");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (!walletAddr) return;
+    setBusy(true);
+    try {
+      const hash = await txCommitCursedAction(walletAddr, realmPath, roomId, digestHex);
+      soundFX.playHit(false);
+      setStatusMsg(`CommitCursedAction broadcast (${hash}).`);
+      await loadOnyxState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "CommitCursedAction failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevealCursedAction = async (
+    roomId: number,
+    action: CursedAction,
+    salt: string
+  ) => {
+    setErrorMsg(null);
+    if (mode === "practice") {
+      setBusy(true);
+      try {
+        const res = await practiceRevealCursedAction(
+          practiceArena,
+          practiceCursedRooms,
+          roomId,
+          action,
+          salt
+        );
+        setPracticeArena(res.arena);
+        setPracticeCursedRooms(res.rooms);
+        soundFX.playSpecial("arcanist");
+        setStatusMsg(`Verified & revealed ${action} in Room #${roomId}!`);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "RevealCursedAction failed");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (!walletAddr) return;
+    setBusy(true);
+    try {
+      const hash = await txRevealCursedAction(walletAddr, realmPath, roomId, action, salt);
+      soundFX.playSpecial("arcanist");
+      setStatusMsg(`RevealCursedAction broadcast (${hash}).`);
+      await loadOnyxState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "RevealCursedAction failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVoteExile = async (roomId: number, targetAddr: string) => {
+    setErrorMsg(null);
+    if (mode === "practice") {
+      try {
+        const res = practiceVoteExile(
+          practiceArena,
+          practiceCursedRooms,
+          roomId,
+          targetAddr
+        );
+        setPracticeArena(res.arena);
+        setPracticeCursedRooms(res.rooms);
+        soundFX.playCoin();
+        setStatusMsg(`Tribunal vote tallied in Room #${roomId}.`);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "VoteExile failed");
+      }
+      return;
+    }
+
+    if (!walletAddr) return;
+    setBusy(true);
+    try {
+      const hash = await txVoteExile(walletAddr, realmPath, roomId, targetAddr);
+      setStatusMsg(`VoteExile broadcast (${hash}).`);
+      await loadOnyxState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "VoteExile failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResolveCursedTimeout = async (roomId: number) => {
+    setErrorMsg(null);
+    if (mode !== "onyx" || !walletAddr) return;
+    setBusy(true);
+    try {
+      const hash = await txResolveCursedTimeout(walletAddr, realmPath, roomId);
+      setStatusMsg(`ResolveCursedTimeout broadcast (${hash}).`);
+      await loadOnyxState();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "ResolveCursedTimeout failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isCustomBossExpired = Boolean(
+    activeArena.boss.isCustom &&
+      activeArena.boss.deadlineHeight !== undefined &&
+      activeArena.chainHeight > activeArena.boss.deadlineHeight
+  );
+
   const isOwnCustomBoss = Boolean(
     activeArena.boss.isCustom &&
       activeArena.boss.creator &&
@@ -592,18 +943,54 @@ export default function App() {
         (mode === "onyx" && activeArena.boss.creator === walletAddr))
   );
 
+  const activeCursedRoomsList: CursedRoom[] =
+    mode === "onyx"
+      ? onyxCursedRooms
+      : practiceCursedRooms.map((item) => item.room);
+
+  const activePluginsList: RegisteredPlugin[] =
+    mode === "onyx" ? onyxPlugins : practicePlugins;
+
+  const activeVaultAudit: VaultAuditSnapshot | null =
+    mode === "onyx"
+      ? onyxAudit
+      : computePracticeVaultAudit(
+          practiceArena,
+          activeCursedRoomsList,
+          practicePlugins
+        );
+
   const bountyTabProps = {
     raider: activeRaider,
+    plugins: activePluginsList,
+    v5Unavailable: mode === "onyx" && onyxV5Unavailable,
     busy,
     canTransact: mode === "practice" || Boolean(walletAddr),
     onFundBounty: handleFundBounty,
     onClaimBounty: handleClaimBounty,
     onForgeBoss: handleForgeBoss,
+    onSpawnPluginBoss: handleSpawnPluginBoss,
     onClaimBossVictory: handleClaimBossVictory,
     onSimulateRaiderSiege:
       mode === "practice" ? handleSimulateRaiderSiege : undefined,
     onAdvanceSiegeTimeout:
       mode === "practice" ? handleAdvanceSiegeTimeout : undefined,
+  };
+
+  const cursedTabProps = {
+    rooms: activeCursedRoomsList,
+    actorAddress: mode === "practice" ? PRACTICE_PLAYER_ADDR : walletAddr || "",
+    busy,
+    canTransact: mode === "practice" || Boolean(walletAddr),
+    v5Unavailable: mode === "onyx" && onyxV5Unavailable,
+    onCreateRoom: handleCreateCursedRoom,
+    onJoinRoom: handleJoinCursedRoom,
+    onFillBots: mode === "practice" ? handleFillCursedBots : undefined,
+    onCancelRoom: handleCancelCursedRoom,
+    onCommitAction: handleCommitCursedAction,
+    onRevealAction: handleRevealCursedAction,
+    onVoteExile: handleVoteExile,
+    onResolveTimeout: mode === "onyx" ? handleResolveCursedTimeout : undefined,
   };
 
   const unifiedBattleCard = (
@@ -843,11 +1230,14 @@ export default function App() {
                 bountyPoolUgnot={activeArena.boss.bountyPoolUgnot}
                 totalBountyPaidUgnot={activeArena.totalBountyPaidUgnot}
                 raider={activeRaider}
+                plugins={activePluginsList}
+                v5Unavailable={mode === "onyx" && onyxV5Unavailable}
                 busy={busy}
                 canTransact={mode === "practice" || Boolean(walletAddr)}
                 onFundBounty={handleFundBounty}
                 onClaimBounty={handleClaimBounty}
                 onForgeBoss={handleForgeBoss}
+                onSpawnPluginBoss={handleSpawnPluginBoss}
                 onClaimBossVictory={handleClaimBossVictory}
                 onSimulateRaiderSiege={
                   mode === "practice" ? handleSimulateRaiderSiege : undefined
@@ -874,6 +1264,8 @@ export default function App() {
               onSelectPracticeWave={
                 mode === "practice" ? handleJumpPracticeWave : undefined
               }
+              cursedTabProps={cursedTabProps}
+              vaultAudit={activeVaultAudit}
             />
           )}
 
@@ -926,6 +1318,8 @@ export default function App() {
                 gnowebLoading={gnowebLoading}
                 gnowebError={gnowebError}
                 onRefreshGnoweb={handleRefreshGnoweb}
+                vaultAudit={activeVaultAudit}
+                cursedTabProps={cursedTabProps}
                 forcedTab="gnoweb"
               />
             </div>
@@ -951,6 +1345,8 @@ export default function App() {
               mode === "practice" ? handleJumpPracticeWave : undefined
             }
             bountyTabProps={bountyTabProps}
+            cursedTabProps={cursedTabProps}
+            vaultAudit={activeVaultAudit}
           />
         </div>
 
@@ -975,6 +1371,8 @@ export default function App() {
                 mode === "practice" ? handleJumpPracticeWave : undefined
               }
               bountyTabProps={bountyTabProps}
+              cursedTabProps={cursedTabProps}
+              vaultAudit={activeVaultAudit}
               compactHeight
             />
           </div>

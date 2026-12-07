@@ -1,21 +1,55 @@
 import { useMemo, useState } from "react";
-import type { ArenaState, ForgeBossInput, RaiderProfile } from "../types/arena";
+import type {
+  ArenaState,
+  CursedAction,
+  CursedRoom,
+  ForgeBossInput,
+  RaiderProfile,
+  RegisteredPlugin,
+  VaultAuditSnapshot,
+} from "../types/arena";
 import { BossThumbnail } from "./BossArtwork";
 import { formatGnot } from "./BossStage";
 import { BountyVault } from "./BountyVault";
+import { CursedRaidPanel } from "./CursedRaidPanel";
+import { VaultAuditCard } from "./VaultAuditCard";
 import { realmToGnowebUrl } from "../lib/gnoRpc";
 import { ACT_NAMES, BOSS_ROSTER, bossMaxHPForWave } from "../lib/bossRoster";
 
 export interface BountyTabProps {
   raider: RaiderProfile | null;
+  plugins?: RegisteredPlugin[];
+  v5Unavailable?: boolean;
   busy: boolean;
   canTransact: boolean;
   onFundBounty: (ugnotAmount: number) => void;
   onClaimBounty: () => void;
   onForgeBoss?: (input: ForgeBossInput) => void;
+  onSpawnPluginBoss?: (pluginId: string, stakeUgnot: number) => void;
   onClaimBossVictory?: () => void;
   onSimulateRaiderSiege?: () => void;
   onAdvanceSiegeTimeout?: () => void;
+}
+
+export interface CursedTabProps {
+  rooms: CursedRoom[];
+  actorAddress: string;
+  busy: boolean;
+  canTransact: boolean;
+  v5Unavailable?: boolean;
+  onCreateRoom: (bossName: string, maxPlayers: number, stakeUgnot: number) => void;
+  onJoinRoom: (roomId: number, entryStakeUgnot: number) => void;
+  onFillBots?: (roomId: number) => void;
+  onCancelRoom: (roomId: number) => void;
+  onCommitAction: (
+    roomId: number,
+    action: CursedAction,
+    salt: string,
+    digestHex: string
+  ) => void;
+  onRevealAction: (roomId: number, action: CursedAction, salt: string) => void;
+  onVoteExile: (roomId: number, targetAddr: string) => void;
+  onResolveTimeout?: (roomId: number) => void;
 }
 
 interface RaidFeedProps {
@@ -25,15 +59,23 @@ interface RaidFeedProps {
   gnowebMarkdown: string;
   gnowebLoading: boolean;
   gnowebError: string | null;
-  onRefreshGnoweb: () => void;
+  onRefreshGnoweb: (subpath?: string) => void;
   onQuickActionStrike?: () => void;
   onSelectPracticeWave?: (wave: number) => void;
   forcedTab?: FeedTab;
   bountyTabProps?: BountyTabProps;
+  cursedTabProps?: CursedTabProps;
+  vaultAudit?: VaultAuditSnapshot | null;
   compactHeight?: boolean;
 }
 
-export type FeedTab = "log" | "bounty" | "leaderboard" | "chronicles" | "gnoweb";
+export type FeedTab =
+  | "log"
+  | "bounty"
+  | "cursed"
+  | "leaderboard"
+  | "chronicles"
+  | "gnoweb";
 
 function shortAddr(addr: string): string {
   if (addr.length <= 14) return addr;
@@ -52,12 +94,15 @@ export function RaidFeed({
   onSelectPracticeWave,
   forcedTab,
   bountyTabProps,
+  cursedTabProps,
+  vaultAudit = null,
   compactHeight = false,
 }: RaidFeedProps) {
   const [internalTab, setInternalTab] = useState<FeedTab>("log");
   const [chronicleView, setChronicleView] = useState<"defeated" | "roster">("defeated");
   const [waveSearch, setWaveSearch] = useState("");
   const [actFilter, setActFilter] = useState<number>(0);
+  const [gnowebRoute, setGnowebRoute] = useState<string>("");
 
   const tab = forcedTab || internalTab;
   const gnowebUrl = realmToGnowebUrl(realmPath);
@@ -80,9 +125,12 @@ export function RaidFeed({
   const visibleTabs: Array<[FeedTab, string]> = [
     ["log", `Feed (${arena.combatLog.length})`],
     ...(bountyTabProps ? ([["bounty", "Bounty"]] as Array<[FeedTab, string]>) : []),
+    ...(cursedTabProps
+      ? ([["cursed", `Pact (${cursedTabProps.rooms.length})`]] as Array<[FeedTab, string]>)
+      : []),
     ["leaderboard", `Ranks (${arena.leaderboard.length})`],
     ["chronicles", `Slayers (${arena.chronicles.length})`],
-    ["gnoweb", "gnoweb"],
+    ["gnoweb", "Audit/Chain"],
   ];
 
   const cardPadding = compactHeight ? "p-3.5 sm:p-4" : "p-4 sm:p-5";
@@ -251,14 +299,38 @@ export function RaidFeed({
             bountyPoolUgnot={arena.boss.bountyPoolUgnot}
             totalBountyPaidUgnot={arena.totalBountyPaidUgnot}
             raider={bountyTabProps.raider}
+            plugins={bountyTabProps.plugins}
+            v5Unavailable={bountyTabProps.v5Unavailable}
             busy={bountyTabProps.busy}
             canTransact={bountyTabProps.canTransact}
             onFundBounty={bountyTabProps.onFundBounty}
             onClaimBounty={bountyTabProps.onClaimBounty}
             onForgeBoss={bountyTabProps.onForgeBoss}
+            onSpawnPluginBoss={bountyTabProps.onSpawnPluginBoss}
             onClaimBossVictory={bountyTabProps.onClaimBossVictory}
             onSimulateRaiderSiege={bountyTabProps.onSimulateRaiderSiege}
             onAdvanceSiegeTimeout={bountyTabProps.onAdvanceSiegeTimeout}
+          />
+        )}
+
+        {/* Cursed Raid: Dark Pact (SHA-256 Commit-Reveal) */}
+        {tab === "cursed" && cursedTabProps && (
+          <CursedRaidPanel
+            rooms={cursedTabProps.rooms}
+            chainHeight={arena.chainHeight}
+            actorAddress={cursedTabProps.actorAddress}
+            isPractice={isPractice}
+            busy={cursedTabProps.busy}
+            canTransact={cursedTabProps.canTransact}
+            v5Unavailable={cursedTabProps.v5Unavailable}
+            onCreateRoom={cursedTabProps.onCreateRoom}
+            onJoinRoom={cursedTabProps.onJoinRoom}
+            onFillBots={cursedTabProps.onFillBots}
+            onCancelRoom={cursedTabProps.onCancelRoom}
+            onCommitAction={cursedTabProps.onCommitAction}
+            onRevealAction={cursedTabProps.onRevealAction}
+            onVoteExile={cursedTabProps.onVoteExile}
+            onResolveTimeout={cursedTabProps.onResolveTimeout}
           />
         )}
 
@@ -321,6 +393,7 @@ export function RaidFeed({
                         style={{ color: "var(--emerald)" }}
                       >
                         {rp.bossKills} kills
+                        {(rp.cursedWins ?? 0) > 0 ? ` | ${rp.cursedWins} pact` : ""}
                       </div>
                     </div>
                   </li>
@@ -621,9 +694,15 @@ export function RaidFeed({
           </div>
         )}
 
-        {/* Native gnoweb Tab */}
+        {/* Native gnoweb & Vault Solvency Audit Tab */}
         {tab === "gnoweb" && (
           <div className="space-y-2.5">
+            <VaultAuditCard
+              audit={vaultAudit}
+              v5Unavailable={cursedTabProps?.v5Unavailable ?? bountyTabProps?.v5Unavailable}
+              isPractice={isPractice}
+            />
+
             <div className="md3-pod flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
               <div className="min-w-0">
                 <div className="font-bold" style={{ color: "var(--text-primary)" }}>
@@ -634,6 +713,7 @@ export function RaidFeed({
                   style={{ color: "var(--text-secondary)" }}
                 >
                   {realmPath}
+                  {gnowebRoute ? `:${gnowebRoute}` : ""}
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -641,7 +721,7 @@ export function RaidFeed({
                   <button
                     type="button"
                     disabled={gnowebLoading}
-                    onClick={onRefreshGnoweb}
+                    onClick={() => onRefreshGnoweb(gnowebRoute)}
                     className="min-h-[44px] rounded-xl px-3 py-1.5 font-semibold disabled:opacity-50"
                     style={{
                       backgroundColor: "var(--bg-icon-box)",
@@ -652,7 +732,7 @@ export function RaidFeed({
                   </button>
                 )}
                 <a
-                  href={gnowebUrl}
+                  href={`${gnowebUrl}${gnowebRoute ? `:${gnowebRoute}` : ""}`}
                   target="_blank"
                   rel="noreferrer"
                   className="cta-emerald inline-flex min-h-[44px] items-center rounded-xl px-3.5 py-1.5 font-bold"
@@ -660,6 +740,45 @@ export function RaidFeed({
                   Open in gnoweb
                 </a>
               </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { path: "", label: "Home" },
+                { path: "cursed", label: ":cursed" },
+                { path: "plugins", label: ":plugins" },
+                { path: "audit", label: ":audit" },
+                { path: "leaderboard", label: ":leaderboard" },
+              ].map((route) => {
+                const active = gnowebRoute === route.path;
+                return (
+                  <button
+                    key={route.label}
+                    type="button"
+                    onClick={() => {
+                      setGnowebRoute(route.path);
+                      if (!isPractice) {
+                        onRefreshGnoweb(route.path);
+                      }
+                    }}
+                    className="min-h-[44px] rounded-xl px-2.5 py-1 font-mono-num text-[11px] font-bold"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: "var(--emerald-soft)",
+                            color: "var(--text-accent)",
+                            boxShadow: "inset 0 0 0 1.5px var(--emerald)",
+                          }
+                        : {
+                            backgroundColor: "var(--bg-pod)",
+                            color: "var(--text-secondary)",
+                          }
+                    }
+                  >
+                    {route.label}
+                  </button>
+                );
+              })}
             </div>
 
             {gnowebError && (
@@ -674,7 +793,7 @@ export function RaidFeed({
                 <div>{gnowebError}</div>
                 <button
                   type="button"
-                  onClick={onRefreshGnoweb}
+                  onClick={() => onRefreshGnoweb(gnowebRoute)}
                   className="mt-2 min-h-[44px] rounded-lg px-3 py-1 font-bold underline"
                 >
                   Retry Onyx Query

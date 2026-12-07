@@ -3,9 +3,12 @@ package ironhearth
 import (
 	"chain"
 	"chain/banker"
+	"chain/runtime"
+	"encoding/base64"
 	"strings"
 	"testing"
 
+	"gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/leaderboard/v1"
 	"gno.land/p/nt/avl/v0"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/uassert/v0"
@@ -14,6 +17,12 @@ import (
 func resetTestArena() {
 	raiders = avl.NewTree()
 	waveContrib = avl.NewTree()
+	topBoard = leaderboard.New(64)
+	bossPlugins = avl.NewTree()
+	pluginOrder = nil
+	cursedRooms = avl.NewTree()
+	nextCursedRoomID = 0
+	cursedRoomIDs = nil
 	waveTelemetry = WaveTelemetry{}
 	savedNpcBoss = BossState{}
 	savedNpcContrib = nil
@@ -24,6 +33,9 @@ func resetTestArena() {
 	totalRaidDamage = 0
 	totalBossesSlain = 0
 	totalBountyPaidUgnot = 0
+	totalDepositedUgnot = 0
+	totalWithdrawnUgnot = 0
+	totalClaimableUgnot = 0
 	nextLogID = 0
 	boss = buildBossForWave(1, 0, 0)
 	testing.SetHeight(100)
@@ -439,4 +451,276 @@ func TestAsymmetricBossMakerEscrow(cur realm, t *testing.T) {
 
 	claimed := ClaimBounty(cross(cur))
 	uassert.Equal(t, int64(2100000), claimed)
+}
+
+func TestReadOnlyViewsDoNotMutateBossState(cur realm, t *testing.T) {
+	resetTestArena()
+
+	boss.SunderCharges = 2
+	boss.SunderExpiry = 90
+	boss.ResonanceCharges = 1
+	boss.ResonanceExpiry = 95
+	boss.CurrentHP = 300
+	boss.Enraged = false
+
+	genomeJSON := GetBossGenome()
+	uassert.True(t, strings.Contains(genomeJSON, `"enraged":true`), "genome JSON should compute enraged=true")
+
+	arenaJSON := GetArenaState()
+	uassert.True(t, strings.Contains(arenaJSON, `"sunderCharges":0`), "arena JSON should mask expired sunder")
+	uassert.True(t, strings.Contains(arenaJSON, `"resonanceCharges":0`), "arena JSON should mask expired resonance")
+	uassert.True(t, strings.Contains(arenaJSON, `"enraged":true`), "arena JSON should report enraged=true")
+
+	homeMD := Render("")
+	uassert.True(t, strings.Contains(homeMD, "ENRAGED (+20% Overcharge Active)"), "Render should show enraged state")
+
+	uassert.Equal(t, 2, boss.SunderCharges)
+	uassert.Equal(t, 1, boss.ResonanceCharges)
+	uassert.False(t, boss.Enraged, "read-only calls must not mutate global boss state")
+}
+
+func TestCoinSafetyAndExpiredCustomSiegeProtection(cur realm, t *testing.T) {
+	resetTestArena()
+
+	pkgAddr := cur.Address()
+	alice := testutils.TestAddress("alice")
+	bob := testutils.TestAddress("bob")
+	testing.IssueCoins(pkgAddr, chain.Coins{
+		{Denom: "ugnot", Amount: 20000000},
+		{Denom: "uatom", Amount: 1000000},
+	})
+
+	testing.SetRealm(testing.NewUserRealm(alice))
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 1000}})
+	uassert.AbortsWithMessage(t, cur, "enlist is free: do not attach coins", func() {
+		Enlist(cross(cur), ClassVanguard, "Alice")
+	})
+	testing.SetOriginSend(nil)
+
+	Enlist(cross(cur), ClassVanguard, "Alice")
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 1000}})
+	uassert.AbortsWithMessage(t, cur, "npc boss strikes are free: do not attach coins", func() {
+		Strike(cross(cur))
+	})
+	testing.SetOriginSend(nil)
+
+	testing.SetOriginSend(chain.Coins{{Denom: "uatom", Amount: 1000000}})
+	uassert.AbortsWithMessage(t, cur, "send positive ugnot only to fund bounty", func() {
+		FundBounty(cross(cur))
+	})
+	testing.SetOriginSend(nil)
+
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 2000000}, {Denom: "uatom", Amount: 10}})
+	uassert.AbortsWithMessage(t, cur, "forge custom boss accepts only positive ugnot stake", func() {
+		ForgeCustomBoss(cross(cur), "Mixed Coin Boss", "golem", "ironplate", "hardened_hide")
+	})
+	testing.SetOriginSend(nil)
+
+	// Forge valid custom boss, then test expired siege tribute protection
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 2000000}})
+	ForgeCustomBoss(cross(cur), "Siege Sentinel", "golem", "ironplate", "runic_dampener")
+	testing.SetOriginSend(nil)
+
+	testing.SetRealm(testing.NewUserRealm(bob))
+	Enlist(cross(cur), ClassArcanist, "Bob")
+	testing.SetOriginSend(chain.Coins{{Denom: "uatom", Amount: 100000}})
+	uassert.AbortsWithMessage(t, cur, "custom boss siege accepts only ugnot tribute", func() {
+		Strike(cross(cur))
+	})
+	testing.SetOriginSend(nil)
+
+	// Expire custom siege
+	testing.SkipHeights(SurvivalWindowBlocks + 1)
+
+	homeMD := Render("")
+	uassert.True(t, strings.Contains(homeMD, "ASYMMETRIC CUSTOM SIEGE ACTIVE:"), "fixed typo ASYMMETRIC expected")
+	uassert.False(t, strings.Contains(homeMD, "ASMMETRIC"), "typo ASMMETRIC must not appear")
+	uassert.False(t, strings.Contains(homeMD, "100000ugnot"), "expired custom boss txlink must not attach tribute")
+
+	// Sending tribute to an expired custom boss must abort before settling so coins are not trapped
+	testing.SetRealm(testing.NewUserRealm(bob))
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 100000}})
+	uassert.AbortsWithMessage(t, cur, "custom boss siege has expired: call ClaimBossVictory or strike without attaching coins", func() {
+		Strike(cross(cur))
+	})
+	testing.SetOriginSend(nil)
+	uassert.True(t, boss.IsCustom, "aborted expired strike must not leave custom boss settled")
+
+	// A free strike (no coins) settles the expired custom boss and strikes the restored NPC boss
+	Strike(cross(cur))
+	uassert.False(t, boss.IsCustom, "free strike after expiry should settle custom siege and restore NPC boss")
+	uassert.Equal(t, 1, boss.Wave)
+	uassert.True(t, boss.CurrentHP < boss.MaxHP, "restored NPC boss should take damage from free strike")
+}
+
+func TestWaveDamageSyncAcrossCustomSiege(cur realm, t *testing.T) {
+	resetTestArena()
+
+	pkgAddr := cur.Address()
+	alice := testutils.TestAddress("alice")
+	bob := testutils.TestAddress("bob")
+	testing.IssueCoins(pkgAddr, chain.Coins{{Denom: "ugnot", Amount: 10000000}})
+
+	testing.SetRealm(testing.NewUserRealm(alice))
+	Enlist(cross(cur), ClassVanguard, "Alice")
+	Strike(cross(cur)) // 55 dmg on Wave 1 NPC
+	uassert.Equal(t, int64(55), raiders.Get(alice.String()).(*RaiderProfile).WaveDamage)
+
+	// Bob forges custom boss -> Alice's WaveDamage becomes 0 during siege
+	testing.SetRealm(testing.NewUserRealm(bob))
+	Enlist(cross(cur), ClassArcanist, "Bob")
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 2000000}})
+	ForgeCustomBoss(cross(cur), "Temp Bastion", "golem", "ironplate", "hardened_hide")
+	testing.SetOriginSend(nil)
+
+	uassert.Equal(t, int64(0), raiders.Get(alice.String()).(*RaiderProfile).WaveDamage)
+	uassert.True(t, strings.Contains(GetRaiderState(alice.String()), `"waveDamage":0`), "JSON waveDamage must be 0 during siege")
+
+	// Scenario A: Alice deals killing blow on custom boss -> restored NPC waveDamage must still be 55
+	boss.CurrentHP = 20
+	testing.SetRealm(testing.NewUserRealm(alice))
+	testing.SkipHeights(StrikeCooldownBlocks)
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 100000}})
+	Strike(cross(cur))
+	testing.SetOriginSend(nil)
+
+	uassert.False(t, boss.IsCustom, "NPC wave restored after custom boss defeat")
+	uassert.Equal(t, int64(55), raiders.Get(alice.String()).(*RaiderProfile).WaveDamage)
+	uassert.True(t, strings.Contains(GetRaiderState(alice.String()), `"waveDamage":55`), "JSON waveDamage restored after defeat")
+
+	// Scenario B: Bob forges again and survives -> Alice's NPC waveDamage must still restore to 55
+	testing.SetRealm(testing.NewUserRealm(bob))
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 2000000}})
+	ForgeCustomBoss(cross(cur), "Durable Warden", "lich", "nullward", "apex_frenzy")
+	testing.SetOriginSend(nil)
+
+	uassert.Equal(t, int64(0), raiders.Get(alice.String()).(*RaiderProfile).WaveDamage)
+	testing.SkipHeights(SurvivalWindowBlocks + 1)
+	ClaimBossVictory(cross(cur))
+
+	uassert.False(t, boss.IsCustom, "NPC wave restored after architect victory")
+	uassert.Equal(t, int64(55), raiders.Get(alice.String()).(*RaiderProfile).WaveDamage)
+}
+
+func TestOverflowSafeBountySplitAndTitlePrecedence(cur realm, t *testing.T) {
+	resetTestArena()
+
+	// Exact mulDivSafe check with huge pool (100M GNOT = 1e14 ugnot)
+	hugePool := int64(100000000000000)
+	damagePool := mulDivSafe(hugePool, 85, 100)
+	uassert.Equal(t, int64(85000000000000), damagePool)
+	shareA := mulDivSafe(damagePool, 500000, 750000)
+	shareB := mulDivSafe(damagePool, 250000, 750000)
+	uassert.True(t, shareA > 0 && shareB > 0, "shares must not overflow negative")
+	uassert.Equal(t, damagePool, shareA+shareB+1)
+
+	// Title precedence: Wave 100 Grand Slayer must not be downgraded by Wave 1 Slayer or Master Architect
+	pkgAddr := cur.Address()
+	alice := testutils.TestAddress("alice")
+	bob := testutils.TestAddress("bob")
+	testing.IssueCoins(pkgAddr, chain.Coins{{Denom: "ugnot", Amount: 10000000}})
+
+	boss = buildBossForWave(100, 0, 100)
+	boss.CurrentHP = 50
+	testing.SetRealm(testing.NewUserRealm(alice))
+	Enlist(cross(cur), ClassVanguard, "Alice")
+	Strike(cross(cur))
+	uassert.Equal(t, "Wave 100 Grand Slayer", raiders.Get(alice.String()).(*RaiderProfile).HighestTitle)
+
+	// Slay Wave 1 -> title stays Wave 100 Grand Slayer
+	boss.CurrentHP = 50
+	testing.SkipHeights(StrikeCooldownBlocks)
+	Strike(cross(cur))
+	uassert.Equal(t, "Wave 100 Grand Slayer", raiders.Get(alice.String()).(*RaiderProfile).HighestTitle)
+
+	// Forge and survive as Architect -> title stays Wave 100 Grand Slayer, and chronicle captures challenger DNA pcts
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 2000000}})
+	ForgeCustomBoss(cross(cur), "Apex Citadel", "golem", "ironplate", "hardened_hide")
+	testing.SetOriginSend(nil)
+
+	testing.SetRealm(testing.NewUserRealm(bob))
+	Enlist(cross(cur), ClassArcanist, "Bob")
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 100000}})
+	Strike(cross(cur))
+	testing.SetOriginSend(nil)
+
+	testing.SkipHeights(SurvivalWindowBlocks + 1)
+	testing.SetRealm(testing.NewUserRealm(alice))
+	ClaimBossVictory(cross(cur))
+
+	uassert.Equal(t, "Wave 100 Grand Slayer", raiders.Get(alice.String()).(*RaiderProfile).HighestTitle)
+	uassert.Equal(t, 100, chronicles[0].ArcanistPct)
+	uassert.Equal(t, 0, chronicles[0].VanguardPct)
+	uassert.Equal(t, 0, chronicles[0].RoguePct)
+}
+
+func TestSymmetricGenomeTieBreakAndCustomBossSVG(cur realm, t *testing.T) {
+	resetTestArena()
+
+	g1 := evolveGenomeFromTelemetry(1, WaveTelemetry{VanguardDamage: 100, ArcanistDamage: 100, RogueDamage: 100})
+	uassert.Equal(t, CarapaceIronplate, g1.Carapace)
+
+	g2 := evolveGenomeFromTelemetry(1, WaveTelemetry{VanguardDamage: 50, ArcanistDamage: 100, RogueDamage: 100})
+	uassert.Equal(t, CarapaceNullward, g2.Carapace)
+
+	g3 := evolveGenomeFromTelemetry(1, WaveTelemetry{VanguardDamage: 100, ArcanistDamage: 50, RogueDamage: 100})
+	uassert.Equal(t, CarapaceIronplate, g3.Carapace)
+
+	pkgAddr := cur.Address()
+	alice := testutils.TestAddress("alice")
+	testing.IssueCoins(pkgAddr, chain.Coins{{Denom: "ugnot", Amount: 10000000}})
+	testing.SetRealm(testing.NewUserRealm(alice))
+	Enlist(cross(cur), ClassVanguard, "Alice")
+	Strike(cross(cur))
+
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 2000000}})
+	ForgeCustomBoss(cross(cur), "Emerald Spire", "golem", "ironplate", "hardened_hide")
+	testing.SetOriginSend(nil)
+
+	md := renderArenaSVGMarkdown(effectiveBossView(boss, runtime.ChainHeight()))
+	b64 := strings.TrimSuffix(strings.TrimPrefix(md, "![Ironhearth Raid Arena](data:image/svg+xml;base64,"), ")")
+	rawSVG, err := base64.StdEncoding.DecodeString(b64)
+	uassert.NoError(t, err)
+	svgStr := string(rawSVG)
+
+	uassert.True(t, strings.Contains(svgStr, `width="160" height="10" rx="5" fill="#10b981"`), "top leaderboard bar should match 160px track")
+	uassert.False(t, strings.Contains(svgStr, `width="170"`), "leaderboard bar must not overflow 160px track")
+	uassert.False(t, strings.Contains(svgStr, `width="440" height="6" rx="2" fill="#f59e0b"`), "custom boss must not render false 100% rogue DNA bar")
+}
+
+func TestForgeCustomBossValidationBeforeMutation(cur realm, t *testing.T) {
+	resetTestArena()
+
+	pkgAddr := cur.Address()
+	alice := testutils.TestAddress("alice")
+	testing.IssueCoins(pkgAddr, chain.Coins{{Denom: "ugnot", Amount: 10000000}})
+
+	testing.SetRealm(testing.NewUserRealm(alice))
+	Enlist(cross(cur), ClassVanguard, "Alice")
+	ra := raiders.Get(alice.String()).(*RaiderProfile)
+	ra.ArchitectTokens = 1
+	raiders.Set(alice.String(), ra)
+
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 1000000}})
+	uassert.AbortsWithMessage(t, cur, "invalid archetype: choose drake, golem, lich, or wyrm", func() {
+		ForgeCustomBoss(cross(cur), "Bad Arch", "titan", "ironplate", "hardened_hide")
+	})
+	testing.SetOriginSend(nil)
+
+	uassert.Equal(t, 1, raiders.Get(alice.String()).(*RaiderProfile).ArchitectTokens)
+	uassert.False(t, boss.IsCustom, "failed validation must not mutate custom boss state")
+
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 1000000}})
+	uassert.AbortsWithMessage(t, cur, "invalid carapace: choose ironplate, nullward, or shadowscale", func() {
+		ForgeCustomBoss(cross(cur), "Bad Carapace", "golem", "obsidian", "hardened_hide")
+	})
+	testing.SetOriginSend(nil)
+	uassert.Equal(t, 1, raiders.Get(alice.String()).(*RaiderProfile).ArchitectTokens)
+
+	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: 1000000}})
+	uassert.AbortsWithMessage(t, cur, "invalid trait: choose runic_dampener, hardened_hide, or apex_frenzy", func() {
+		ForgeCustomBoss(cross(cur), "Bad Trait", "golem", "ironplate", "berserk")
+	})
+	testing.SetOriginSend(nil)
+	uassert.Equal(t, 1, raiders.Get(alice.String()).(*RaiderProfile).ArchitectTokens)
 }

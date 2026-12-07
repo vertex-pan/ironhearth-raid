@@ -52,11 +52,18 @@ if ($balOut -notmatch "ugnot" -or $balOut -match "0ugnot") {
   Read-Host "Press Enter AFTER claiming faucet tokens to continue"
 }
 
-$CustomNamespace = Read-Host "Press Enter to deploy under default namespace 'gno.land/r/$Address/ironhearth', or type your registered r/sys/names username"
-if ([string]::IsNullOrWhiteSpace($CustomNamespace)) {
-  $PkgPath = "gno.land/r/$Address/ironhearth"
+$PkgName = Read-Host "Press Enter for package name 'ironhearth', or type a new name (e.g. 'ironhearth_v2') when redeploying"
+if ([string]::IsNullOrWhiteSpace($PkgName)) {
+  $PkgName = "ironhearth"
 } else {
-  $PkgPath = "gno.land/r/$($CustomNamespace.Trim())/ironhearth"
+  $PkgName = $PkgName.Trim()
+}
+
+$CustomNamespace = Read-Host "Press Enter to deploy under default namespace 'gno.land/r/$Address/$PkgName', or type your registered r/sys/names username"
+if ([string]::IsNullOrWhiteSpace($CustomNamespace)) {
+  $PkgPath = "gno.land/r/$Address/$PkgName"
+} else {
+  $PkgPath = "gno.land/r/$($CustomNamespace.Trim())/$PkgName"
 }
 
 Write-Host "Updating realm/gnomod.toml -> $PkgPath" -ForegroundColor Cyan

@@ -2,9 +2,9 @@
 
 **An on-chain cooperative RPG boss raid realm built for Gno.land (`onyx-1`) for the Gnome Tavern Hackathon.**
 
-Ironhearth Raid combines two synced interfaces backed by a single deterministic Gno smart contract:
-1. **100% Native `gnoweb` UI:** Renders Forest Emerald vector Boss & Raider Dossier SVG illustrations (`data:image/svg+xml;base64`), live HP bars, Enrage Overcharge badges, top-raider charts, and one-click `txlink` actions directly inside `https://onyx.testnets.gno.land`.
-2. **Forest Emerald Dual-Theme 2D Web Arena (`web/`):** A React + TypeScript + Vite companion UI with Dark & Light modes, 3-breakpoint responsive mobile/tablet/desktop layout, HP Ghost-Drain bar, live Onyx RPC sync (`vm/qeval` & `vm/qrender`), Adena Wallet signing, WebAudio SFX, slash VFX, and an instant zero-wallet Practice Arena.
+Ironhearth Raid v5.0 combines two synced interfaces backed by a **7-module modular Gno smart-contract stack**:
+1. **100% Native `gnoweb` UI:** Renders Forest Emerald vector Boss & Raider Dossier SVG illustrations (`data:image/svg+xml;base64`), live HP bars, Enrage Overcharge badges, top-raider charts, one-click `txlink` actions, and dedicated routes (`:cursed`, `:plugins`, `:audit`, `:leaderboard`, `:chronicle`, `:raider/<addr>`) directly inside `https://onyx.testnets.gno.land`.
+2. **Forest Emerald Dual-Theme 2D Web Arena (`web/`):** A React + TypeScript + Vite companion UI with Dark & Light modes, 3-breakpoint responsive mobile/tablet/desktop layout, HP Ghost-Drain bar, live Onyx RPC sync (`vm/qeval` & `vm/qrender`), Adena Wallet signing, browser WebCrypto SHA-256 commit-reveal (`ironhearth:cr:v1`), Cross-Realm `BossPlugin` spawner, real-time `VaultAudit` solvency monitor, WebAudio SFX, slash VFX, and an instant zero-wallet Practice Arena.
 
 ### Live Deployment (Gno.land Onyx Testnet `onyx-1`)
 - **2D Web Arena:** https://game.woundcare.fun
@@ -20,15 +20,15 @@ Ironhearth Raid combines two synced interfaces backed by a single deterministic 
 Players enlist via `Enlist(cur realm, classID, callsign)` and coordinate across wallets:
 - **Vanguard (`Sunder Slam`)**: Deals 75 damage and applies **Armor Sundered (+35% incoming damage)** for the next 3 hits.
 - **Arcanist (`Arcane Ignition`)**: Deals 70 damage and applies **Arcane Resonance (+25% critical damage)** for the next 2 hits.
-- **Rogue (`Shadow Flurry`)**: Deals **2x Finisher Damage** when the Boss has an active debuff or is at or below 30% HP.
-- **Boss Enrage Phase (`<= 30% HP`)**: Activates `+20% Overcharge` bonus damage across all raiders to heighten the race for the Killing Blow.
-- **XP, Leveling & Relic Badges + `chain.Emit()` Events**: Raiders gain deterministic XP/Levels, unlock permanent wave Relic Badges (*Drake Scale*, *Forge Core*, *Lich Crown*, *Wyrm Fang*) displayed on their SVG Raider Dossier card (`:raider/<address>`), and every action emits structured `chain.Emit` events (`RaiderEnlisted`, `BossStruck`, `BossDefeated`, `BountyFunded`, `BountyClaimed`) for GnoScan.
+- **Rogue (`Shadow Flurry`)**: Deals 65 base damage and **2x Finisher Damage** when the Boss has an active debuff or is at or below its Enrage threshold (`<= 30% HP`, or `<= 45% HP` under `Apex Frenzy`).
+- **Boss Enrage Phase (`<= 30% HP`, or `<= 45% HP` under `Apex Frenzy`)**: Activates `+20% Overcharge` bonus damage across all raiders to heighten the race for the Killing Blow.
+- **XP, Leveling & Relic Badges + `chain.Emit()` Events**: Raiders gain deterministic XP/Levels, unlock permanent wave Relic Badges (*Drake Scale*, *Forge Core*, *Lich Crown*, *Wyrm Fang*) displayed on their SVG Raider Dossier card (`:raider/<address>`), and every action emits structured `chain.Emit` events (`RaiderEnlisted`, `BossStruck`, `BossDefeated`, `BossMutated`, `CustomBossForged`, `CustomBossSurvived`, `BountyFunded`, `BountyClaimed`) for GnoScan.
 
 ### 2. Adaptive Boss DNA (Dual-Gene On-Chain Evolution Across 100 Waves)
 Each wave's attack telemetry (`VanguardDamage`, `ArcanistDamage`, `RogueDamage`, `BasicDamage`, `SpecialDamage`, `StrikesToKill`) deterministically mutates the next Boss when slain, emits `BossMutated`, and adds an SVG mutation armor layer + 3-bar wound spectrum:
 - **Gene A (Class Carapace Triangle):** Dominant `Vanguard` -> **Ironplate** (`Vanguard -35% / Arcanist +35%`); dominant `Arcanist` -> **Nullward** (`Arcanist -35% / Rogue +35%`); dominant `Rogue` -> **Shadowscale** (`Rogue -35% / Vanguard +35%`). Wave 1 starts as `Genesis Strain`.
 - **Gene B (Behavioral Combat Trait):** Fast kills (`<= 5` hits) evolve **Apex Frenzy** (Enrage threshold rises to `<= 45% HP`, `+50 XP` bonus); heavy Special spam (`>= 60%`) evolves **Runic Dampener** (`3` shield stacks reducing Special `-25%` until broken by `Basic Strike` with `+30% Armor Crack`); heavy Basic attacks evolve **Hardened Hide** (`Basic -20% / Special +25% Piercing`).
-- **Composable Gno API:** Exposes `GetBossGenome()`, `HasRelic(addr, relicName)`, and `GetRaiderSummary(addr)` for cross-realm queries.
+- **Composable Gno API:** Exposes typed structs and read helpers (`GetBossGenome()`, `GetBossGenomeStruct()`, `HasRelic(addr, relicName)`, `GetRaiderSummary(addr)`, `GetRaiderInfo(addr)`, `GetVaultAudit()`) with cryptographic SHA-256 `LineageHash` chaining across generations.
 
 ### 3. 100 Unique Boss Waves (10 Acts)
 Defeating a Boss prints a permanent entry (including its 3-class DNA wound spectrum and spawned mutation) into `Slayer Chronicles`, awards veteran/slayer titles, and advances across **100 unique bosses in 10 Acts**:
@@ -49,32 +49,59 @@ Defeating a Boss prints a permanent entry (including its 3-class DNA wound spect
   - **15%** plus any integer division dust goes to the **Killing Blow** finisher.
 - Winners withdraw safely anytime via `ClaimBounty(cur realm)` using the checks-effects-interactions pull-payment pattern (`banker.BankerTypeRealmSend`).
 
+### 6. Cursed Raid: Dark Pact (SHA-256 Commit-Reveal Social Deduction)
+- **3–5 Raider Staked Lobbies (`CreateCursedRoom`, `JoinCursedRoom`):** Players stake equal `ugnot` (`>= 0.50 GNOT` minimum) into an escrowed Cursed Raid room for up to 3 rounds.
+- **Hidden Cryptographic Moves (`ironhearth:cr:v1`):** Each round, alive players seal either **`strike`** (140 loyal DMG), **`ward`** (80 DMG, traps betrayers & slashes `50%` of their stake into the Slash Pool), or **`betray`** (if unwarded, heals the Boss `+100 HP` and drains `15%` of each Striker's stake). Digests use domain-separated length-prefixed SHA-256 (`packages/commitreveal/v1`) verified cleanly across both GnoVM and browser WebCrypto (`web/src/lib/cursedCrypto.ts`).
+- **Majority Exile & Timeout Keeper (`VoteExile`, `ResolveCursedTimeout`):** After reveals settle, raiders vote to exile suspects (`>50%` strict majority confiscates stake). Permissionless `ResolveCursedTimeout` slashes non-committers/non-revealers or refunds fairly so funds can never stall.
+
+### 7. Open `BossPlugin` Cross-Realm Ecosystem & Companion Realms
+- **`BossPlugin` Interface (`realm/plugins.gno`):** Any deployed `/r/` code realm can register custom bosses via `RegisterBossPlugin()` (`IsCode() && !IsEphemeral()` enforced), with `ComputeCounterBonus()` clamped strictly to `[-35%, +35%]`. Players summon them with `SpawnPluginBoss(pluginID)`.
+- **Companion Guild Hall (`realms/guildhall`):** Demonstrates cross-realm composability via relic-gated guilds, Boss DNA-aware war orders, and damage-weighted guild treasuries.
+- **Official Plugin Pack (`realms/chronicle_plugin`):** Ships **`Onyx Tax Collector`** and **`Epoch Clockwarden`**, batch-registered via `RegisterAll()`.
+
 ---
 
-## Repository Layout
+## Repository Layout (7 Gno Modules + Companion Web UI)
 
-- `realm/` — Gno smart contract (`types.gno`, `bosses.gno`, `engine.gno`, `svg.gno`, `render.gno`, `ironhearth.gno`, `ironhearth_test.gno`, `gnomod.toml`)
-- `web/` — 2D Dark-Fantasy Web Arena (React + TypeScript + Tailwind CSS + Vite)
-- `scripts/` — PowerShell helpers to compile local Gno tools, preview locally, and deploy to `onyx-1`
-- `.github/workflows/deploy-pages.yml` — Automated GitHub Pages build and deploy pipeline
+- `packages/raidmath/` — Pure `/p/` 128-bit `MulDiv`, integer conservation splits, and GNOT formatting (`6/6` tests PASS)
+- `packages/bossdna/` — Pure `/p/` Boss DNA evolution, symmetric tie-breaks, and SHA-256 lineage chain (`7/7` tests PASS)
+- `packages/commitreveal/` — Pure `/p/` domain-separated `ironhearth:cr:v1` commit-reveal state machine (`6/6` tests PASS)
+- `packages/leaderboard/` — Pure `/p/` bounded O(K) Top-64 ranking cache (`5/5` tests PASS)
+- `realm/` — Core Ironhearth Raid Gno contract (`types.gno`, `bosses.gno`, `engine.gno`, `cursed.gno`, `plugins.gno`, `audit.gno`, `svg.gno`, `render.gno`, `ironhearth.gno`, tests + 150-step fuzz + 100-raider benchmark, `29/29` tests PASS)
+- `realms/guildhall/` — Cross-realm Guild Hall consumer contract (`3/3` tests PASS)
+- `realms/chronicle_plugin/` — External `BossPlugin` realm (`OnyxTaxCollector`, `EpochClockwarden`, `2/2` tests PASS)
+- `web/` — 2D Forest Emerald Web Arena (React 19 + TypeScript + Tailwind v4 + Vite + WebCrypto parity)
+- `scripts/` — PowerShell helpers (`setup-gno-tools.ps1`, `deploy-onyx.ps1`, `deploy-stack-onyx.ps1`, `run-local-node.ps1`)
+- [`SECURITY_AND_BENCHMARKS.md`](SECURITY_AND_BENCHMARKS.md) — Threat model, 150-step vault conservation invariant proof, commit-reveal vector parity, and measured GnoVM gas table
+
+---
+
+## Security & Gno Design Notes
+
+- **Zero-Drift Vault Accounting (`GetVaultAuditJSON()`, `:audit`):** Continuously reconciles `totalDeposited - totalWithdrawn == claimable + activeBossPool + savedNpcPool + cursedEscrow`, verified across 150 randomized fuzz steps against `banker.NewReadonlyBanker()`.
+- **Non-Mutating Read & Composable Views:** `Render()`, `GetArenaState()`, `GetBossGenome()`, and `GetRaiderState()` evaluate aura expiry and Enrage via `effectiveBossView()` without mutating global realm state.
+- **Direct EOA Coin Safety & Plugin Sandboxing:** Paid entrypoints enforce `cur.Previous().IsUserCall()`, `RegisterBossPlugin` enforces `IsCode() && !IsEphemeral()`, plugin bonuses clamp inside `[-35%, +35%]`, and expired Custom Boss sieges abort before accepting tributes.
+- **Bounded Top-64 Cache & Pull Payments:** Leaderboard renders read an incremental `leaderboard.Board(64)` cache, while proportional bounty & Cursed Raid payouts settle via 128-bit `raidmath` and CEI `ClaimBounty()`.
 
 ---
 
 ## Local Testing & Verification
 
-### Gno Smart Contract Tests
-Run the included setup helper (clones `gnolang/gno`, builds `gno.exe` & `gnokey.exe`, and executes the full test suite):
+### Full 7-Module Gno Test & Lint Suite (**58/58 PASS, 0 lint**)
+Run the included setup helper once to compile `gno.exe` and `gnokey.exe`:
 
 ```powershell
 .\scripts\setup-gno-tools.ps1
 ```
 
-Or run directly once tools are built:
+Then run all 7 modules (`packages/*`, `realm`, `realms/*`):
 
 ```powershell
 $env:GNOROOT = "$PWD\.tools\gno-src"
-.\.tools\bin\gno.exe test -v ./realm
-.\.tools\bin\gno.exe lint ./realm
+foreach ($m in @("packages/raidmath","packages/bossdna","packages/commitreveal","packages/leaderboard","realm","realms/guildhall","realms/chronicle_plugin")) {
+  .\.tools\bin\gno.exe test -v "./$m"
+  .\.tools\bin\gno.exe lint "./$m"
+}
 ```
 
 ### Web Arena Build
@@ -84,9 +111,11 @@ npm install
 npm run build
 ```
 
-### Deploy to Onyx Testnet (`onyx-1`)
+### Deploy v5.0 Stack to Onyx Testnet (`onyx-1`)
 ```powershell
-.\scripts\deploy-onyx.ps1
+.\scripts\deploy-stack-onyx.ps1
 ```
 
-The wizard guides wallet creation/selection via `gnokey`, verifies `ugnot` balance from `https://faucet.gno.land`, updates `realm/gnomod.toml` & `web/.env.production`, broadcasts `maketx addpkg`, and optionally seeds an opening `Enlist` + `SpecialStrike`.
+Or deploy only the core realm with `.\scripts\deploy-onyx.ps1`.
+
+The wizard guides wallet creation/selection via `gnokey`, verifies `ugnot` balance from `https://faucet.gno.land`, lets you keep `ironhearth` or enter a new package name (such as `ironhearth_v2`) when redeploying immutable updates, updates `realm/gnomod.toml` & `web/.env.production`, broadcasts `maketx addpkg`, and optionally seeds an opening `Enlist` + `SpecialStrike`.

@@ -89,6 +89,8 @@ Defeating a Boss prints a permanent entry (including its 3-class DNA wound spect
 
 ## Repository Layout (7 Gno Modules + Companion Web UI)
 
+> **Note on local vs. live module paths:** Local `gnomod.toml` files intentionally use canonical unsuffixed paths (`.../ironhearth`, `.../raidmath/v1`) for deterministic local `gno test` and `gno lint` runs. When deploying immutable upgrades to Onyx (`onyx-1`), `scripts/deploy-stack-onyx.ps1` appends the version suffix (`_v5`, e.g., `ironhearth_v5`, `raidmath_v5/v1`).
+
 - `packages/raidmath/` — Pure `/p/` 128-bit `MulDiv`, integer conservation splits, and GNOT formatting (`6/6` tests PASS)
 - `packages/bossdna/` — Pure `/p/` Boss DNA evolution, symmetric tie-breaks, and SHA-256 lineage chain (`7/7` tests PASS)
 - `packages/commitreveal/` — Pure `/p/` domain-separated `ironhearth:cr:v1` commit-reveal state machine (`6/6` tests PASS)

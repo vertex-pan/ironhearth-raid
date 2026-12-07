@@ -1,6 +1,6 @@
 # DoraHacks BUIDL Submission Copy — Ironhearth Raid
 
-Copy and paste the fields below when submitting on DoraHacks (`https://dorahacks.io/hackathon/gnome-tavern/detail`). Replace `<YOUR_YOUTUBE_URL>` with your recorded 60-90s demo video link before clicking Submit.
+Copy and paste the fields below when submitting on DoraHacks (`https://dorahacks.io/hackathon/gnome-tavern/detail`). All links and fields are ready to submit.
 
 ---
 
@@ -17,10 +17,10 @@ Copy and paste the fields below when submitting on DoraHacks (`https://dorahacks
 `https://game.woundcare.fun`
 
 ### Deployed Realm Link (`gnoweb`)
-`https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth`
+`https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_v5`
 
 ### Demo Video URL
-`<YOUR_YOUTUBE_URL>`
+`https://youtu.be/WhwAldN5s1o`
 
 ---
 
@@ -48,13 +48,13 @@ Copy and paste the fields below when submitting on DoraHacks (`https://dorahacks
   - Anyone can sponsor the active Boss via `FundBounty()` using `ugnot`.
   - On Boss defeat, **85%** of the bounty pool is credited proportionally by wave damage and **15%** goes to the **Killing Blow** finisher, withdrawable anytime via `ClaimBounty()`.
 - **Cursed Raid: Dark Pact (SHA-256 Commit-Reveal Social Deduction):** 3–5 staked players lock `GNOT` into a room (`CreateCursedRoom` / `JoinCursedRoom`) and seal hidden per-round moves (`strike`, `ward`, `betray`) using length-prefixed domain-separated SHA-256 (`packages/commitreveal/v1`, prefix `ironhearth:cr:v1`) mirrored in browser WebCrypto. `Ward` catches and slashes Betrayers (`50%` stake confiscated), unwarded `Betray` drains `15%` stake & heals the Boss, majority `VoteExile` confiscates saboteurs, and permissionless `ResolveCursedTimeout` guarantees zero locked funds.
-- **Modular `/p/` Libraries & Open Cross-Realm `BossPlugin` Ecosystem:** Built on 4 pure reusable `/p/` packages (`raidmath/v1`, `bossdna/v1`, `commitreveal/v1`, bounded Top-64 `leaderboard/v1`) and accompanied by two live consumer realms — `realms/guildhall` (relic-gated guilds & Boss DNA war orders) and `realms/chronicle_plugin` (registering `OnyxTaxCollector` & `EpochClockwarden` with counter bonuses strictly clamped to `[-35%, +35%]`).
+- **Modular `/p/` Libraries & Open Cross-Realm `BossPlugin` Ecosystem:** Built on 4 pure reusable `/p/` packages (`raidmath_v5/v1`, `bossdna_v5/v1`, `commitreveal_v5/v1`, bounded Top-64 `leaderboard_v5/v1`) and accompanied by two live deployed companion realms — `ironhearth_guild_v5` (`https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_guild_v5`, relic-gated guilds & Boss DNA war orders) and `ironhearth_bosses_v5` (`https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_bosses_v5`, registering `OnyxTaxCollector` & `EpochClockwarden` with counter bonuses strictly clamped to `[-35%, +35%]`).
 - **Security, 150-Step Vault Fuzzing & Verification:**
   - **58/58** Gno tests passing across all **7 modules** (`packages/*`, `realm`, `realms/*`) and **0 `gno lint` warnings**, documented with measured gas benchmarks in `SECURITY_AND_BENCHMARKS.md`.
   - Stateful **150-step vault conservation fuzz** (`TestStateful150StepVaultConservationFuzz`) + real-time `GetVaultAuditJSON()` (`:audit` route) verifying `driftUgnot == 0` and exact `chain/banker` parity at every step, non-mutating `effectiveBossView` reads, 128-bit overflow-safe `raidmath.MulDiv` splits, and CEI `ClaimBounty()` pull-payments.
 
 ### How to Test
 1. **Quick Play (No Wallet Required):** Open `https://game.woundcare.fun` in **Practice Arena** mode, enlist a class, click **Simulate Ally Synergy**, and chain a 2x Rogue finisher; explore **Pact** (SHA-256 Cursed Raid), **Bounty -> Plugins**, and **Audit/Chain** right inside the app.
-2. **On-Chain on Onyx (`onyx-1`):** Open `https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth` in `gnoweb` or switch the Web Arena to **Live Onyx Testnet** (`scripts/deploy-stack-onyx.ps1` deploys the full 7-module v5.0 stack).
+2. **On-Chain on Onyx (`onyx-1`):** Open `https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_v5` (and companion realms `ironhearth_guild_v5` / `ironhearth_bosses_v5`) in `gnoweb` or switch the Web Arena to **Onyx Live**.
 3. **Run Local 7-Module Test Suite:** Clone `https://github.com/vertex-pan/ironhearth-raid` and run `gno test -v` & `gno lint` across `packages/*`, `realm`, and `realms/*` (58/58 PASS).
 ```

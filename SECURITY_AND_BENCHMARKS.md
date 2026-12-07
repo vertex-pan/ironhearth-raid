@@ -108,3 +108,20 @@ Used by Cursed Raid: Dark Pact (`realm/cursed.gno`) and mirrored in the frontend
 | Commit-reveal stalling / griefing | Permissionless `ResolveCursedTimeout()` slashes non-committing/non-revealing players or safely refunds when all stall | `TestCursedRaidTimeoutAntiGriefingSlashesNonRevealer`, `TestCursedRaidAllTimedOutRefundsZeroDrift` |
 | State mutation on cross-realm `Render`/query | `effectiveBossView()` evaluates expiry/enrage purely in-memory without mutating realm globals | `TestReadOnlyViewsDoNotMutateBossState` |
 | Unbounded gas growth in leaderboard sorting | Incremental bounded `leaderboard.New(64)` Top-K cache avoids full AVL resort on every render/query | `TestScale1000RaidersTop32MatchesExactReferenceSort`, `TestBenchmark100RaidersRenderAndQueryGas` |
+
+---
+
+## 6. Live Onyx Testnet (`onyx-1`) Deployment Records
+
+| # | Deployed Module Path | Block Height | Gas Used | TX Hash |
+|---|---|---:|---:|---|
+| 1 | `gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/raidmath_v5/v1` | `#1692779` | `8,599,404` | `awXrtMZ1w/z4Ydv/nQwZxANk0F8YqrCym4v0kx/fqZ0=` |
+| 2 | `gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/bossdna_v5/v1` | `#1692782` | `15,627,931` | `IlpgSJhYKSi36kJ+QT6FvouhNi59Fp+zZsyJtLLFpHc=` |
+| 3 | `gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/commitreveal_v5/v1` | `#1692785` | `10,736,149` | `nJnabEj3CWy81FxSFRH09PiUJOk+EgZvzAi6vfIvbdw=` |
+| 4 | `gno.land/p/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/leaderboard_v5/v1` | `#1692788` | `6,642,006` | `CX0wZ7KllTmODMIzy5WSqyv7+EhhAlYCON5HNNQ/Omk=` |
+| 5 | `gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_v5` | `#1692792` | `165,762,546` | `+Y1P4nGF4Axsd+NsZxTHSz6s0FXH0ryx3X5VWvp75iU=` |
+| 6 | `gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_guild_v5` | `#1692795` | `13,839,323` | `kUblqfyAciKu4Y+MhsPIQLgqgpV9Z2xhzmmATV72tt0=` |
+| 7 | `gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_bosses_v5` | `#1692798` | `6,644,678` | `hZerUShah9c5qFNHkvHy2tLLcoH40ld3Eqohh437SJ8=` |
+
+- **Post-Deploy `RegisterAll()` (`ironhearth_bosses_v5`):** Registered `onyx-tax-collector` & `epoch-clockwarden` at block `#1692849`.
+- **Opening Seed (`SpecialStrike`):** TX `QAiTwf0x8PI+Lx380LqDiwJq2XvwadyBJu5kD7+SwFY=` (`IronFounder`, 75 dmg, block `#1692858`).

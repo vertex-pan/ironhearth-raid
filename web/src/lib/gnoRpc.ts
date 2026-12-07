@@ -10,7 +10,7 @@ export const DEFAULT_RPC_URL =
   import.meta.env.VITE_GNO_RPC_URL || "https://rpc.onyx.testnets.gno.land:443";
 
 export const DEFAULT_REALM_PATH =
-  import.meta.env.VITE_REALM_PATH || "gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth";
+  import.meta.env.VITE_REALM_PATH || "gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_v5";
 
 export const ONYX_GNOWEB_BASE = "https://onyx.testnets.gno.land";
 

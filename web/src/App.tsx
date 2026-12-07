@@ -129,7 +129,13 @@ export default function App() {
   const [realmPath, setRealmPath] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(REALM_STORAGE_KEY);
-      if (saved && saved !== "gno.land/r/demo/ironhearth") return saved;
+      if (
+        saved &&
+        saved !== "gno.land/r/demo/ironhearth" &&
+        saved !== "gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth"
+      ) {
+        return saved;
+      }
       return DEFAULT_REALM_PATH;
     } catch {
       return DEFAULT_REALM_PATH;

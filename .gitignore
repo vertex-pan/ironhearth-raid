@@ -1,0 +1,17 @@
+# Local Gno toolchain & binaries
+.tools/
+gnowork.toml
+*.exe
+*.log
+.gnodev/
+
+# Node & Vite Web Arena
+node_modules/
+web/node_modules/
+web/dist/
+.env.local
+*.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+Thumbs.db

@@ -1,0 +1,281 @@
+@import "tailwindcss";
+
+@layer base {
+  :root,
+  html[data-theme="dark"] {
+    --font-sans: "Outfit", "Plus Jakarta Sans", system-ui, sans-serif;
+    --font-hud: "Chakra Petch", "Outfit", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+    --bg-canvas: #090e17;
+    --bg-header: rgba(12, 24, 21, 0.9);
+    --bg-card-start: #0c1815;
+    --bg-card-end: #11241f;
+    --bg-pod: rgba(7, 16, 14, 0.82);
+    --bg-icon-box: #10211d;
+    --bg-nav-bar: rgba(12, 24, 21, 0.94);
+
+    --text-primary: #ffffff;
+    --text-secondary: #94a3b8;
+    --text-accent: #d8f3dc;
+    --text-accent-strong: #52b788;
+
+    --emerald: #10b981;
+    --emerald-soft: rgba(16, 185, 129, 0.16);
+    --cta-start: #1b4332;
+    --cta-end: #2d6a4f;
+    --cta-text: #d8f3dc;
+
+    --gold-bg: #1f1a0a;
+    --gold-text: #fde68a;
+    --gold-strong: #f59e0b;
+
+    --danger-bg: rgba(250, 137, 107, 0.14);
+    --danger-text: #fa896b;
+
+    --divider: rgba(82, 183, 136, 0.14);
+    --card-shadow:
+      0 8px 20px rgba(0, 0, 0, 0.38),
+      0 12px 30px rgba(27, 67, 50, 0.16);
+    --card-shadow-hover:
+      0 12px 28px rgba(16, 185, 129, 0.2),
+      0 4px 12px rgba(0, 0, 0, 0.42);
+    --arena-stage-bg: #07100e;
+  }
+
+  html[data-theme="light"] {
+    --bg-canvas: #f4f7f4;
+    --bg-header: rgba(255, 255, 255, 0.92);
+    --bg-card-start: #ffffff;
+    --bg-card-end: #f9fbf9;
+    --bg-pod: #eff5f1;
+    --bg-icon-box: #e8f5e9;
+    --bg-nav-bar: rgba(255, 255, 255, 0.96);
+
+    --text-primary: #0f291e;
+    --text-secondary: #475569;
+    --text-accent: #1b4332;
+    --text-accent-strong: #059669;
+
+    --emerald: #059669;
+    --emerald-soft: #e8f5e9;
+    --cta-start: #1b4332;
+    --cta-end: #2d6a4f;
+    --cta-text: #ffffff;
+
+    --gold-bg: #fef3c7;
+    --gold-text: #b45309;
+    --gold-strong: #d97706;
+
+    --danger-bg: #fee2e2;
+    --danger-text: #dc2626;
+
+    --divider: rgba(27, 67, 50, 0.12);
+    --card-shadow:
+      0 8px 24px rgba(27, 67, 50, 0.07),
+      0 2px 8px rgba(0, 0, 0, 0.04);
+    --card-shadow-hover:
+      0 12px 28px rgba(16, 185, 129, 0.14),
+      0 4px 10px rgba(0, 0, 0, 0.06);
+    --arena-stage-bg: #eaf2ec;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: hidden;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  .font-hud {
+    font-family: var(--font-hud);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fluid-boss-title {
+    font-size: clamp(1.15rem, 1.8vw + 0.7rem, 1.55rem);
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--emerald);
+    outline-offset: 2px;
+  }
+}
+
+.md3-card {
+  background: linear-gradient(135deg, var(--bg-card-start), var(--bg-card-end));
+  border-radius: 16px;
+  box-shadow: var(--card-shadow);
+  transition: box-shadow 200ms ease, transform 200ms ease;
+}
+
+.md3-pod {
+  background-color: var(--bg-pod);
+  border-radius: 12px;
+}
+
+.md3-icon-box {
+  background-color: var(--bg-icon-box);
+  border-radius: 10px;
+}
+
+.cta-emerald {
+  background: linear-gradient(135deg, var(--cta-start), var(--cta-end));
+  color: var(--cta-text);
+  box-shadow: 0 6px 16px rgba(27, 67, 50, 0.28);
+}
+
+.cta-emerald:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.hp-live-fill {
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hp-ghost-fill {
+  transition: width 640ms cubic-bezier(0.22, 1, 0.36, 1) 140ms;
+}
+
+@keyframes trauma-shake {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-5px, 3px, 0) rotate(-0.5deg);
+  }
+  40% {
+    transform: translate3d(5px, -3px, 0) rotate(0.5deg);
+  }
+  65% {
+    transform: translate3d(-3px, -2px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes float-damage {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.88);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(-50%, -14px, 0) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -66px, 0) scale(0.95);
+  }
+}
+
+@keyframes slash-sweep {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 180;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-trauma {
+  animation: trauma-shake 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-float-damage {
+  animation: float-damage 1050ms ease-out forwards;
+}
+
+.animate-slash {
+  stroke-dasharray: 180;
+  animation: slash-sweep 420ms ease-out forwards;
+}
+
+@keyframes boss-breathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) scale(1.015);
+  }
+}
+
+@keyframes boss-enrage-glow {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes boss-rune-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes boss-enter {
+  0% {
+    opacity: 0.25;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.boss-breathe {
+  animation: boss-breathe 3.8s ease-in-out infinite;
+}
+
+.boss-enrage-glow {
+  animation: boss-enrage-glow 1.3s ease-in-out infinite;
+}
+
+.boss-rune-spin {
+  animation: boss-rune-spin 16s linear infinite;
+}
+
+.boss-enter {
+  animation: boss-enter 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-trauma,
+  .animate-float-damage,
+  .animate-slash,
+  .boss-breathe,
+  .boss-enrage-glow,
+  .boss-rune-spin,
+  .boss-enter {
+    animation: none !important;
+  }
+  .hp-live-fill,
+  .hp-ghost-fill,
+  .md3-card {
+    transition: none !important;
+  }
+}

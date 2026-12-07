@@ -14,7 +14,7 @@ Copy and paste the fields below when submitting on DoraHacks (`https://dorahacks
 `https://github.com/vertex-pan/ironhearth-raid`
 
 ### Live Demo / Website URL
-`https://game.woundcare.fun` (GitHub Pages mirror: `https://vertex-pan.github.io/ironhearth-raid/`)
+`https://game.woundcare.fun`
 
 ### Deployed Realm Link (`gnoweb`)
 `https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth`

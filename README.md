@@ -8,7 +8,6 @@ Ironhearth Raid combines two synced interfaces backed by a single deterministic 
 
 ### Live Deployment (Gno.land Onyx Testnet `onyx-1`)
 - **2D Web Arena:** https://game.woundcare.fun
-- **GitHub Pages Mirror:** https://vertex-pan.github.io/ironhearth-raid/
 - **Native `gnoweb` Realm:** https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth
 - **Source Repository:** https://github.com/vertex-pan/ironhearth-raid
 - **Realm Package Path:** `gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth` (Block `#1688134`, TX `uNgHl6ppU93JPK1vLSpmtyna6xMrDUxgyloc7QtHZs0=`)

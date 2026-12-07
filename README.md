@@ -8,12 +8,18 @@ Ironhearth Raid v5.0 combines two synced interfaces backed by a **7-module modul
 
 ### Live Deployment (Gno.land Onyx Testnet `onyx-1`)
 - **2D Web Arena:** https://game.woundcare.fun
-- **Demo Video (3-Min Walkthrough):** https://youtu.be/WhwAldN5s1o
+- **Demo Video (3-Min Walkthrough):** https://youtu.be/WhwAldN5s1o *(recorded on the initial `ironhearth` v1 package; live deployment & Web Arena have since upgraded to `ironhearth_v5` v5.0)*
 - **Core v5.0 `gnoweb` Realm:** https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_v5 (`gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_v5`, Block `#1692792`, TX `+Y1P4nGF4Axsd+NsZxTHSz6s0FXH0ryx3X5VWvp75iU=`)
 - **Companion Guild Hall (`gnoweb`):** https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_guild_v5
 - **Official BossPlugins (`gnoweb`):** https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_bosses_v5
 - **Source Repository:** https://github.com/vertex-pan/ironhearth-raid
 - **Earlier v1 Archive:** `gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth` (Block `#1688134`)
+
+### Preview Screenshots
+
+| Web Arena — Onyx Live (`ironhearth_v5`) | Native `gnoweb` Render (`Render("")` + SVG) |
+| --- | --- |
+| ![Ironhearth Raid Onyx Live v5.0](docs/screenshots/onyx-live-v5.png) | ![Ironhearth Raid Native gnoweb SVG](docs/screenshots/native-gnoweb-svg.png) |
 
 <details>
 <summary>All 7 Deployed Onyx (onyx-1) Module Records</summary>
@@ -139,3 +145,14 @@ npm run build
 Or deploy only the core realm with `.\scripts\deploy-onyx.ps1`.
 
 The wizard guides wallet creation/selection via `gnokey`, verifies `ugnot` balance from `https://faucet.gno.land`, lets you keep `ironhearth` or enter a new package name (such as `ironhearth_v2`) when redeploying immutable updates, updates `realm/gnomod.toml` & `web/.env.production`, broadcasts `maketx addpkg`, and optionally seeds an opening `Enlist` + `SpecialStrike`.
+
+---
+
+## Open-Source Credits & License
+
+- **License:** Released under the [MIT License](LICENSE). All Gno realm/package source code, procedural inline boss SVGs, Web Audio synthesizer cues, and web UI in this repository are original work built for the Gno.land Onyx Builders Hackathon.
+- **Core Runtime & Tooling Credits:**
+  - [Gno.land / `gnoland/gno`](https://github.com/gnolang/gno) — GnoVM smart contract runtime, `chain/runtime`, `chain/banker`, `gno` CLI, `gnokey`, `gnoweb`, and Onyx Testnet (`onyx-1`) ABCI JSON-RPC.
+  - [Adena Wallet](https://adena.app) — `window.adena` browser extension provider & `DoContract` signing flow.
+  - [React 19](https://react.dev), [Vite 6](https://vite.dev), [Tailwind CSS v4](https://tailwindcss.com), & [TypeScript](https://www.typescriptlang.org) — 2D Web Arena frontend stack.
+  - [Google Fonts](https://fonts.google.com) — `Outfit`, `Chakra Petch`, and `JetBrains Mono` typefaces loaded in `web/index.html`.

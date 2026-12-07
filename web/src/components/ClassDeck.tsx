@@ -20,6 +20,8 @@ interface ClassDeckProps {
   onAllyCombo: () => void;
   onSimulateRaiderSiege?: () => void;
   onAdvanceSiegeTimeout?: () => void;
+  onOpenWalletGuide?: () => void;
+  onSwitchPractice?: () => void;
 }
 
 export function ClassDeck({
@@ -39,6 +41,8 @@ export function ClassDeck({
   onAllyCombo,
   onSimulateRaiderSiege,
   onAdvanceSiegeTimeout,
+  onOpenWalletGuide,
+  onSwitchPractice,
 }: ClassDeckProps) {
   const [callsign, setCallsign] = useState(raider?.callsign || "IronRaider");
   const [editingClass, setEditingClass] = useState(false);
@@ -421,12 +425,32 @@ export function ClassDeck({
       )}
 
       {!isPractice && !walletConnected && (
-        <p
-          className="mt-1.5 text-[11px] font-medium"
+        <div
+          className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium"
           style={{ color: "var(--text-accent-strong)" }}
         >
-          Connect Adena Wallet to sign moves on Onyx Testnet, or switch to Practice Arena.
-        </p>
+          <span>Connect Adena to sign on Onyx Live.</span>
+          {onOpenWalletGuide && (
+            <button
+              type="button"
+              onClick={onOpenWalletGuide}
+              className="underline"
+              style={{ color: "var(--gold-text)" }}
+            >
+              Wallet / Mobile guide
+            </button>
+          )}
+          {onSwitchPractice && (
+            <button
+              type="button"
+              onClick={onSwitchPractice}
+              className="underline"
+              style={{ color: "var(--text-accent)" }}
+            >
+              Switch to Practice
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

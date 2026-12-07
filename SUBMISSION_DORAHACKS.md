@@ -20,7 +20,7 @@ Copy and paste the fields below when submitting on DoraHacks (`https://dorahacks
 `https://onyx.testnets.gno.land/r/g1ukmz5gwej35m3cc0xmek7y477gz8u8kwu93ezd/ironhearth_v5`
 
 ### Demo Video URL
-`https://youtu.be/WhwAldN5s1o`
+`https://youtu.be/WhwAldN5s1o` *(recorded on the initial `ironhearth` v1 package; live deployment & Web Arena have since upgraded to `ironhearth_v5` v5.0)*
 
 ---
 

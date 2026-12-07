@@ -41,14 +41,40 @@ declare global {
   }
 }
 
+export const ADENA_DOWNLOAD_URL = "https://www.adena.app";
+
 export function isAdenaInstalled(): boolean {
   return typeof window !== "undefined" && Boolean(window.adena);
 }
 
+export function isMobileBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+}
+
+export function buildGnokeyEnlistCmd(
+  realmPath: string,
+  classId: ClassID,
+  callsign = "IronRaider",
+  rpcUrl = "https://rpc.onyx.testnets.gno.land:443"
+): string {
+  const safeSign =
+    callsign
+      .replace(/["\\\r\n]/g, "")
+      .trim()
+      .slice(0, 24) || "IronRaider";
+  return `gnokey maketx call -pkgpath ${realmPath} -func Enlist -args ${classId} -args "${safeSign}" -gas-fee 1000000ugnot -gas-wanted 20000000 -broadcast -chainid onyx-1 -remote ${rpcUrl} <YOUR_KEY>`;
+}
+
 export async function connectAdena(): Promise<AdenaAccount> {
   if (!window.adena) {
+    if (isMobileBrowser()) {
+      throw new Error(
+        "Adena mobile app is still Coming Soon. On Android, open this site in Mises, Kiwi, or Firefox with the official Adena extension (adena.app) — or play now in Practice Arena."
+      );
+    }
     throw new Error(
-      "Adena Wallet extension not detected. Install Adena or switch to Practice Arena."
+      "Adena Wallet extension not detected. Install from adena.app (Chrome, Edge, Brave, Firefox) or switch to Practice Arena."
     );
   }
   await window.adena.AddEstablish("Ironhearth Raid");

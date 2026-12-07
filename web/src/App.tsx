@@ -5,6 +5,7 @@ import { ClassDeck } from "./components/ClassDeck";
 import { BountyVault } from "./components/BountyVault";
 import { RaidFeed } from "./components/RaidFeed";
 import { MobileNav } from "./components/MobileNav";
+import { MobileWalletGuide } from "./components/MobileWalletGuide";
 import {
   DEFAULT_REALM_PATH,
   DEFAULT_RPC_URL,
@@ -298,6 +299,13 @@ export default function App() {
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Wallet connect failed");
+      if (!isAdenaInstalled()) {
+        if (typeof window !== "undefined" && window.innerWidth < 640) {
+          setMobileTab("chain");
+        } else {
+          openSettingsModal();
+        }
+      }
     }
   };
 
@@ -1029,12 +1037,20 @@ export default function App() {
         onAdvanceSiegeTimeout={
           mode === "practice" ? handleAdvanceSiegeTimeout : undefined
         }
+        onOpenWalletGuide={() => {
+          if (typeof window !== "undefined" && window.innerWidth < 640) {
+            setMobileTab("chain");
+          } else {
+            openSettingsModal();
+          }
+        }}
+        onSwitchPractice={() => setMode("practice")}
       />
     </BossStage>
   );
 
   return (
-    <div className="min-h-screen pb-16 sm:pb-4">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip pb-16 sm:pb-4">
       {/* Compact Header (56px all viewports) */}
       <header
         className="sticky top-0 z-30 border-b backdrop-blur-md"
@@ -1200,7 +1216,7 @@ export default function App() {
               color: "var(--danger-text)",
             }}
           >
-            <span>{errorMsg}</span>
+            <span className="min-w-0 flex-1 break-words">{errorMsg}</span>
             <div className="flex gap-2">
               {mode === "onyx" && (
                 <button
@@ -1305,15 +1321,30 @@ export default function App() {
                   <button
                     type="button"
                     onClick={openSettingsModal}
-                    className="min-h-[44px] rounded-xl px-4 py-2 text-xs font-semibold"
+                    className="flex min-h-[44px] w-full max-w-full items-center justify-center rounded-xl px-4 py-2 text-xs font-semibold"
                     style={{
                       backgroundColor: "var(--bg-pod)",
                       color: "var(--text-primary)",
                     }}
                   >
-                    Edit Realm Path ({realmPath})
+                    <span className="min-w-0 truncate">Edit Realm Path ({realmPath})</span>
                   </button>
                 </div>
+
+                {!walletAddr && !isAdenaInstalled() && (
+                  <div className="mt-3">
+                    <MobileWalletGuide
+                      realmPath={realmPath}
+                      rpcUrl={rpcUrl}
+                      selectedClass={selectedClass}
+                      isPractice={mode === "practice"}
+                      onUsePractice={() => {
+                        setMode("practice");
+                        setMobileTab("raid");
+                      }}
+                    />
+                  </div>
+                )}
               </div>
 
               <RaidFeed
@@ -1395,7 +1426,7 @@ export default function App() {
       {/* Settings & Realm Configuration Modal */}
       {configOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden bg-black/70 p-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="realm-modal-title"
@@ -1403,9 +1434,9 @@ export default function App() {
             if (e.target === e.currentTarget) setConfigOpen(false);
           }}
         >
-          <div className="md3-card w-full max-w-md p-5">
+          <div className="md3-card max-h-[85dvh] w-full max-w-[min(28rem,calc(100vw-1.5rem))] overflow-y-auto overflow-x-hidden p-4 sm:p-5">
             <div className="flex items-start justify-between gap-2">
-              <div>
+              <div className="min-w-0 flex-1">
                 <h2
                   id="realm-modal-title"
                   className="text-lg font-bold"
@@ -1423,7 +1454,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setConfigOpen(false)}
-                className="min-h-[44px] rounded-xl px-3 text-xs font-bold"
+                className="min-h-[44px] shrink-0 rounded-xl px-3 text-xs font-bold"
                 style={{
                   backgroundColor: "var(--bg-pod)",
                   color: "var(--text-secondary)",
@@ -1433,7 +1464,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2">
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button
                 type="button"
                 onClick={handleToggleMute}
@@ -1459,6 +1490,21 @@ export default function App() {
                   : "Connect Adena"}
               </button>
             </div>
+
+            {!walletAddr && !isAdenaInstalled() && (
+              <div className="mt-3">
+                <MobileWalletGuide
+                  realmPath={realmPath}
+                  rpcUrl={rpcUrl}
+                  selectedClass={selectedClass}
+                  isPractice={mode === "practice"}
+                  onUsePractice={() => {
+                    setMode("practice");
+                    setConfigOpen(false);
+                  }}
+                />
+              </div>
+            )}
 
             <form
               className="mt-4 space-y-3"
@@ -1490,10 +1536,10 @@ export default function App() {
                 value={realmDraft}
                 onChange={(e) => setRealmDraft(e.target.value)}
                 placeholder="gno.land/r/g1.../ironhearth"
-                className="md3-pod min-h-[44px] w-full px-3.5 font-mono-num text-xs"
+                className="md3-pod min-h-[44px] min-w-0 w-full px-3.5 font-mono-num text-xs"
                 style={{ color: "var(--text-primary)" }}
               />
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setConfigOpen(false)}
